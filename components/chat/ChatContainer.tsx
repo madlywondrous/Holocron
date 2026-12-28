@@ -356,8 +356,23 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
             onEditMessage={editMessage}
           />
 
-          <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-30 pt-8 pb-5">
-            <div className="pointer-events-none absolute inset-0 backdrop-blur-xl bg-background/50 [mask-image:linear-gradient(to_top,black_65%,transparent)]" />
+          <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-30 pt-14 pb-5">
+            {/* Borderless multi-step progressive blur fade */}
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+              <div className="absolute inset-0 bg-gradient-to-t from-background via-background/80 to-transparent" />
+              <div
+                className="absolute inset-x-0 bottom-0 h-full backdrop-blur-[2px]"
+                style={{ maskImage: 'linear-gradient(to top, black 0%, black 55%, transparent 100%)', WebkitMaskImage: 'linear-gradient(to top, black 0%, black 55%, transparent 100%)' }}
+              />
+              <div
+                className="absolute inset-x-0 bottom-0 h-[78%] backdrop-blur-[6px]"
+                style={{ maskImage: 'linear-gradient(to top, black 0%, black 45%, transparent 100%)', WebkitMaskImage: 'linear-gradient(to top, black 0%, black 45%, transparent 100%)' }}
+              />
+              <div
+                className="absolute inset-x-0 bottom-0 h-[54%] backdrop-blur-[12px]"
+                style={{ maskImage: 'linear-gradient(to top, black 0%, black 40%, transparent 100%)', WebkitMaskImage: 'linear-gradient(to top, black 0%, black 40%, transparent 100%)' }}
+              />
+            </div>
 
             <div className="pointer-events-auto relative mx-auto max-w-3xl px-4 sm:px-5">
               <MessageInput

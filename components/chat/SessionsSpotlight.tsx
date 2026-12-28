@@ -209,8 +209,8 @@ export function SessionsSpotlight() {
 
       {deletingSessionId && (
         <ConfirmDialog
-          title="Delete Session"
-          message="Delete this session and all its tabs? This cannot be undone."
+          title="Delete session?"
+          message="All chats in this session will be removed."
           confirmLabel="Delete"
           cancelLabel="Cancel"
           variant="danger"

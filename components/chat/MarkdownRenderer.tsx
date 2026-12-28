@@ -20,9 +20,8 @@ function CodeBlockCopyButton({ code }: { code: string }) {
     try {
       await navigator.clipboard.writeText(code)
       setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      setTimeout(() => setCopied(false), 1800)
     } catch {
-      // Fallback for insecure context
       const textArea = document.createElement('textarea')
       textArea.value = code
       textArea.style.position = 'fixed'
@@ -34,29 +33,39 @@ function CodeBlockCopyButton({ code }: { code: string }) {
       document.execCommand('copy')
       document.body.removeChild(textArea)
       setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      setTimeout(() => setCopied(false), 1800)
     }
   }, [code])
 
   return (
     <button
+      type="button"
       onClick={handleCopy}
-      className="absolute right-2 top-2 flex items-center gap-1.5 rounded-md border border-border/50 bg-card/90 px-2 py-1 text-xs text-muted-foreground opacity-0 shadow-sm backdrop-blur-sm transition-all duration-200 group-hover:opacity-100 hover:bg-muted/50 hover:text-foreground"
+      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
       title="Copy code"
     >
       {copied ? (
         <>
           <Check className="h-3 w-3 text-emerald-500" strokeWidth={2} />
-          Copied
+          <span>Copied</span>
         </>
       ) : (
         <>
-          <Copy className="h-3 w-3" strokeWidth={1.7} />
-          Copy
+          <Copy className="h-3 w-3" strokeWidth={1.6} />
+          <span>Copy</span>
         </>
       )}
     </button>
   )
+}
+
+function extractCodeLanguage(node: React.ReactNode): string {
+  if (React.isValidElement(node)) {
+    const className = (node.props as { className?: string })?.className ?? ''
+    const match = /language-([a-zA-Z0-9_+#-]+)/.exec(className)
+    if (match?.[1]) return match[1]
+  }
+  return 'code'
 }
 
 function extractTextContent(node: React.ReactNode): string {
@@ -98,12 +107,18 @@ const markdownComponents: Components = {
   },
   pre: ({ children }) => {
     const codeText = extractTextContent(children)
+    const language = extractCodeLanguage(children)
     return (
-      <div className="group relative my-4">
-        <pre className="overflow-x-auto rounded-lg border border-border/60 bg-card/50 p-3 font-mono text-[13px] leading-relaxed">
+      <div className="my-4 overflow-hidden rounded-xl border border-border/60 bg-card/60">
+        <div className="flex items-center justify-between border-b border-border/40 bg-muted/30 px-3 py-1.5">
+          <span className="font-mono text-[11px] text-muted-foreground lowercase">
+            {language}
+          </span>
+          <CodeBlockCopyButton code={codeText} />
+        </div>
+        <pre className="!my-0 overflow-x-auto !rounded-none !border-0 !bg-transparent p-3.5 font-mono text-[13px] leading-relaxed">
           {children}
         </pre>
-        <CodeBlockCopyButton code={codeText} />
       </div>
     )
   },

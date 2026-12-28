@@ -2,8 +2,6 @@
 
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertTriangle, Info } from 'lucide-react'
-import { Button } from './button'
 import { cn } from '@/lib/utils'
 
 interface ConfirmDialogProps {
@@ -23,80 +21,70 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   onConfirm,
   onCancel,
-  variant = 'default'
+  variant = 'default',
 }: ConfirmDialogProps) {
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
     setMounted(true)
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel()
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onCancel()
+      } else if (e.key === 'Enter') {
+        e.preventDefault()
+        onConfirm()
+      }
     }
-    window.addEventListener('keydown', handleEscape)
-    return () => window.removeEventListener('keydown', handleEscape)
-  }, [onCancel])
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
+  }, [onCancel, onConfirm])
 
   if (!mounted) return null
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
-      {/* Backdrop */}
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-black/45 backdrop-blur-[2px] animate-in fade-in duration-150"
         onClick={onCancel}
       />
 
-      {/* Dialog */}
-      <div 
-        className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-border/70 bg-card p-5 shadow-2xl animate-in fade-in zoom-in-95 duration-150"
+      <div
+        className="relative z-10 w-full max-w-[320px] rounded-2xl border border-border/70 bg-background/95 p-4 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="dialog-title"
+        aria-labelledby="confirm-dialog-title"
       >
-        <div className="flex flex-col items-center text-center sm:flex-row sm:items-start sm:text-left gap-3.5">
-          <div className={cn(
-            "flex-shrink-0 w-9 h-9 rounded-full flex items-center justify-center border",
-            variant === 'danger'
-              ? "bg-destructive/10 text-destructive border-destructive/20"
-              : "bg-secondary text-foreground border-border"
-          )}>
-            {variant === 'danger' ? (
-              <AlertTriangle className="h-4 w-4" strokeWidth={1.7} />
-            ) : (
-              <Info className="h-4 w-4" strokeWidth={1.7} />
+        <h3 id="confirm-dialog-title" className="text-[13px] font-semibold text-foreground">
+          {title}
+        </h3>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          {message}
+        </p>
+
+        <div className="mt-4 flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="inline-flex h-7 items-center justify-center rounded-lg px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className={cn(
+              'inline-flex h-7 items-center justify-center rounded-lg px-3 text-xs font-medium transition-colors',
+              variant === 'danger'
+                ? 'bg-destructive/90 text-destructive-foreground hover:bg-destructive'
+                : 'bg-foreground text-background hover:bg-foreground/90',
             )}
-          </div>
-
-          <div className="flex-1 min-w-0 mt-2 sm:mt-0">
-            <h3 id="dialog-title" className="text-sm font-semibold text-foreground mb-1.5">
-              {title}
-            </h3>
-            <p className="text-xs text-muted-foreground mb-5 leading-relaxed">
-              {message}
-            </p>
-
-            <div className="flex flex-col-reverse sm:flex-row gap-2 justify-end">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onCancel}
-                className="w-full sm:w-auto"
-              >
-                {cancelLabel}
-              </Button>
-              <Button
-                variant={variant === 'danger' ? 'destructive' : 'default'}
-                size="sm"
-                onClick={onConfirm}
-                className="w-full sm:w-auto"
-              >
-                {confirmLabel}
-              </Button>
-            </div>
-          </div>
+          >
+            {confirmLabel}
+          </button>
         </div>
       </div>
     </div>,
-    document.body
+    document.body,
   )
 }

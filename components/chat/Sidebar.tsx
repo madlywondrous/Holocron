@@ -202,8 +202,8 @@ export function Sidebar() {
 
       {deletingTabId && (
         <ConfirmDialog
-          title="Close Tab"
-          message="Close this tab and delete its conversation history?"
+          title="Close chat?"
+          message="Messages in this tab will be removed."
           confirmLabel="Close"
           cancelLabel="Cancel"
           variant="danger"

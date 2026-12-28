@@ -2,9 +2,6 @@
 
 import React, { useEffect, useState, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { Pencil } from 'lucide-react'
-import { Button } from './button'
-import { Input } from './input'
 
 interface RenameDialogProps {
   title: string
@@ -21,7 +18,7 @@ export function RenameDialog({
   confirmLabel = 'Save',
   cancelLabel = 'Cancel',
   onConfirm,
-  onCancel
+  onCancel,
 }: RenameDialogProps) {
   const [mounted, setMounted] = useState(false)
   const [value, setValue] = useState(initialValue)
@@ -30,10 +27,13 @@ export function RenameDialog({
   useEffect(() => {
     setMounted(true)
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel()
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onCancel()
+      }
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [onCancel])
 
   useEffect(() => {
@@ -46,67 +46,56 @@ export function RenameDialog({
   if (!mounted) return null
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
-      {/* Backdrop */}
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-black/45 backdrop-blur-[2px] animate-in fade-in duration-150"
         onClick={onCancel}
       />
 
-      {/* Dialog */}
-      <div 
-        className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-border/70 bg-card p-5 shadow-2xl animate-in fade-in zoom-in-95 duration-150"
+      <div
+        className="relative z-10 w-full max-w-[320px] rounded-2xl border border-border/70 bg-background/95 p-4 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150"
         role="dialog"
         aria-modal="true"
         aria-labelledby="rename-dialog-title"
       >
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center border bg-secondary text-foreground border-border">
-              <Pencil className="h-3.5 w-3.5" strokeWidth={1.7} />
-            </div>
-            <h3 id="rename-dialog-title" className="text-sm font-semibold text-foreground">
-              {title}
-            </h3>
-          </div>
-          
-          <div>
-            <Input
-              ref={inputRef}
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  onConfirm(value)
-                }
-              }}
-              className="w-full h-9 text-sm font-medium bg-background"
-              placeholder="Enter new tab name"
-            />
-          </div>
+        <h3 id="rename-dialog-title" className="text-[13px] font-semibold text-foreground">
+          {title}
+        </h3>
 
-          <div className="flex flex-col-reverse sm:flex-row gap-2 justify-end">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onCancel}
-              className="w-full sm:w-auto"
-            >
-              {cancelLabel}
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => onConfirm(value)}
-              disabled={!value.trim()}
-              className="w-full sm:w-auto"
-            >
-              {confirmLabel}
-            </Button>
-          </div>
+        <input
+          ref={inputRef}
+          type="text"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && value.trim()) {
+              e.preventDefault()
+              onConfirm(value.trim())
+            }
+          }}
+          className="mt-3 h-8 w-full rounded-lg border border-border/60 bg-muted/35 px-2.5 text-xs font-medium text-foreground outline-none transition-colors focus:border-border focus:bg-background"
+          placeholder="Enter name"
+        />
+
+        <div className="mt-4 flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="inline-flex h-7 items-center justify-center rounded-lg px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            onClick={() => onConfirm(value.trim())}
+            disabled={!value.trim()}
+            className="inline-flex h-7 items-center justify-center rounded-lg bg-foreground px-3 text-xs font-medium text-background transition-colors hover:bg-foreground/90 disabled:opacity-40"
+          >
+            {confirmLabel}
+          </button>
         </div>
       </div>
     </div>,
-    document.body
+    document.body,
   )
 }

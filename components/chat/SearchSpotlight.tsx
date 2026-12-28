@@ -29,6 +29,7 @@ export function SearchSpotlight() {
   } = useChatStore()
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [remoteMessages, setRemoteMessages] = useState<SearchResult[] | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null)
 
@@ -39,6 +40,7 @@ export function SearchSpotlight() {
 
     setQuery('')
     setDebouncedQuery('')
+    setRemoteMessages(null)
     requestAnimationFrame(() => inputRef.current?.focus())
   }, [showSearchPalette])
 
@@ -58,6 +60,63 @@ export function SearchSpotlight() {
       }
     }
   }, [query])
+
+  // Query SQLite FTS5 backend for ranked full-text message results
+  useEffect(() => {
+    const trimmed = debouncedQuery.trim()
+    if (!showSearchPalette || trimmed.length < 2) {
+      setRemoteMessages(null)
+      return
+    }
+
+    let cancelled = false
+    fetch('/api/chats/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: trimmed, limit: 20 }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.ok || data.offline || !Array.isArray(data.results)) {
+          return
+        }
+        const lower = trimmed.toLowerCase()
+        const mapped: SearchResult[] = data.results.map(
+          (r: {
+            messageId: string
+            sessionId: string
+            sessionName: string
+            tabId: string
+            tabName: string
+            role: string
+            content: string
+          }) => {
+            const text = r.content || ''
+            const idx = text.toLowerCase().indexOf(lower)
+            const start = Math.max(0, (idx >= 0 ? idx : 0) - 30)
+            const snippet = text.slice(start, start + 120)
+            return {
+              id: `message-${r.messageId}`,
+              type: 'message',
+              sessionId: r.sessionId,
+              tabId: r.tabId,
+              messageId: r.messageId,
+              headline: r.tabName,
+              metadata: `${r.sessionName} • ${r.role}`,
+              preview: `${start > 0 ? '...' : ''}${snippet}${snippet.length === 120 ? '...' : ''}`,
+            }
+          },
+        )
+        setRemoteMessages(mapped)
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteMessages(null)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [debouncedQuery, showSearchPalette])
 
   const results = useMemo(() => {
     const normalized = debouncedQuery.trim().toLowerCase()
@@ -90,32 +149,38 @@ export function SearchSpotlight() {
           })
         }
 
-        tab.messages.forEach((message) => {
-          const text = getMessageText(message)
-          const lowerText = text.toLowerCase()
-          if (!lowerText.includes(normalized)) {
-            return
-          }
+        if (remoteMessages === null) {
+          tab.messages.forEach((message) => {
+            const text = getMessageText(message)
+            const lowerText = text.toLowerCase()
+            if (!lowerText.includes(normalized)) {
+              return
+            }
 
-          const startIndex = Math.max(0, lowerText.indexOf(normalized) - 30)
-          const snippet = text.slice(startIndex, startIndex + 120)
+            const startIndex = Math.max(0, lowerText.indexOf(normalized) - 30)
+            const snippet = text.slice(startIndex, startIndex + 120)
 
-          collected.push({
-            id: `message-${message.id}`,
-            type: 'message',
-            sessionId: session.id,
-            tabId: tab.id,
-            messageId: message.id,
-            headline: tab.name,
-            metadata: `${session.name} • ${message.role}`,
-            preview: `${startIndex > 0 ? '...' : ''}${snippet}${snippet.length === 120 ? '...' : ''}`,
+            collected.push({
+              id: `message-${message.id}`,
+              type: 'message',
+              sessionId: session.id,
+              tabId: tab.id,
+              messageId: message.id,
+              headline: tab.name,
+              metadata: `${session.name} • ${message.role}`,
+              preview: `${startIndex > 0 ? '...' : ''}${snippet}${snippet.length === 120 ? '...' : ''}`,
+            })
           })
-        })
+        }
       })
     })
 
+    if (remoteMessages !== null) {
+      collected.push(...remoteMessages)
+    }
+
     return collected.slice(0, 20)
-  }, [debouncedQuery, sessions])
+  }, [debouncedQuery, remoteMessages, sessions])
 
   const handleResultClick = (result: SearchResult) => {
     setActiveSession(result.sessionId)
@@ -136,7 +201,7 @@ export function SearchSpotlight() {
     <div className="spotlight-overlay">
       <div className="spotlight-backdrop" onClick={() => setShowSearchPalette(false)} />
 
-      <div className="spotlight-panel overflow-hidden">
+      <div className="spotlight-panel overflow-hidden rounded-2xl border-border/70 bg-background/95 backdrop-blur-xl">
         <div className="border-b border-border/60 bg-background px-4 py-3.5">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/70" strokeWidth={1.7} />

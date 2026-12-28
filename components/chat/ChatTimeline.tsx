@@ -1,8 +1,9 @@
 'use client'
 
 import { useMemo } from 'react'
+import { ArrowRight, MessageSquare } from 'lucide-react'
 import { getMessageText, getMessageTimestamp } from '@/lib/chat'
-import { getModelInfo } from '@/lib/models'
+import { formatContextWindow, getModelInfo, getModelSpecs } from '@/lib/models'
 import { useChatStore } from '@/lib/store'
 
 interface ChatTimelineProps {
@@ -38,6 +39,37 @@ export function ChatTimeline({ sessionId, tabId }: ChatTimelineProps) {
       }))
   }, [tab])
 
+  const telemetrySummary = useMemo(() => {
+    if (!tab) return null
+    let totalTokens = 0
+    let totalCost = 0
+    let hasCost = false
+    let latestContextPct = 0
+
+    for (const msg of tab.messages) {
+      const u = msg.metadata?.usage
+      if (!u) continue
+      totalTokens += u.totalTokens || 0
+      if (typeof u.costUsd === 'number') {
+        totalCost += u.costUsd
+        hasCost = true
+      }
+      if (typeof u.contextPercent === 'number') {
+        latestContextPct = u.contextPercent
+      }
+    }
+
+    const specs = getModelSpecs(tab.model)
+    const ctxWindow = specs?.contextWindow ?? getModelInfo(tab.model).contextWindow ?? 128000
+
+    return {
+      totalTokens,
+      totalCost: hasCost ? totalCost : null,
+      latestContextPct,
+      ctxWindow,
+    }
+  }, [tab])
+
   const scrollToMessage = (messageId: string) => {
     const element = document.getElementById(`message-${messageId}`)
     if (!element) {
@@ -51,13 +83,24 @@ export function ChatTimeline({ sessionId, tabId }: ChatTimelineProps) {
 
   return (
     <div className="flex h-full flex-col bg-background/50 backdrop-blur-sm">
-      <div className="relative flex h-full flex-col overflow-hidden">
-        <div className="scrollbar-thin flex-1 overflow-y-auto px-4 py-6 pb-20">
+      <div className="flex items-center justify-between border-b border-border/50 px-4 py-3 shrink-0">
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Prompt Timeline
+        </span>
+        <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+          {prompts.length}
+        </span>
+      </div>
+
+      <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden">
+        <div className="scrollbar-thin flex-1 overflow-y-auto px-4 py-5 pb-28">
           {prompts.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-              <span className="material-symbols-outlined mb-3 text-4xl text-muted-foreground/40">chat_bubble_outline</span>
+              <MessageSquare className="mb-3 h-8 w-8 text-muted-foreground/40" strokeWidth={1.5} />
               <p className="text-sm text-muted-foreground">No prompts yet</p>
-              <p className="mt-1 text-xs text-muted-foreground/70">Start chatting to build a timeline.</p>
+              <p className="mt-1 text-xs text-muted-foreground/70">
+                Start chatting to build a prompt timeline.
+              </p>
             </div>
           ) : (
             <div className="relative">
@@ -81,13 +124,16 @@ export function ChatTimeline({ sessionId, tabId }: ChatTimelineProps) {
                       </p>
                       {prompt.createdAt && (
                         <span className="mt-1 block text-[10px] text-muted-foreground">
-                          {new Date(prompt.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          {new Date(prompt.createdAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
                         </span>
                       )}
                     </div>
 
                     <div className="flex-shrink-0 opacity-0 transition-opacity group-hover:opacity-100">
-                      <span className="material-symbols-outlined text-sm text-primary">arrow_forward</span>
+                      <ArrowRight className="h-3.5 w-3.5 text-primary" strokeWidth={1.7} />
                     </div>
                   </button>
                 ))}
@@ -98,18 +144,35 @@ export function ChatTimeline({ sessionId, tabId }: ChatTimelineProps) {
 
         {prompts.length > 0 && (
           <div className="absolute bottom-4 left-4 right-4">
-            <div className="rounded-xl border border-border/60 bg-card/80 px-4 py-3 shadow-lg backdrop-blur-md">
+            <div className="rounded-xl border border-border/60 bg-card/90 px-3.5 py-2.5 shadow-lg backdrop-blur-md space-y-1.5">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-sm">schedule</span>
+                <span className="truncate max-w-[140px] font-medium text-foreground">
+                  {getModelInfo(tab?.model ?? '').label}
+                </span>
+                <span>
+                  {prompts[0].createdAt
+                    ? new Date(prompts[0].createdAt).toLocaleDateString()
+                    : 'Active tab'}
+                </span>
+              </div>
+
+              {telemetrySummary && telemetrySummary.totalTokens > 0 && (
+                <div className="flex items-center justify-between border-t border-border/40 pt-1.5 text-[11px] font-mono text-muted-foreground">
+                  <span>{telemetrySummary.totalTokens.toLocaleString()} tok</span>
+                  {telemetrySummary.totalCost !== null && (
+                    <span>
+                      $
+                      {telemetrySummary.totalCost < 0.01
+                        ? telemetrySummary.totalCost.toFixed(4)
+                        : telemetrySummary.totalCost.toFixed(3)}
+                    </span>
+                  )}
                   <span>
-                    {prompts[0].createdAt ? new Date(prompts[0].createdAt).toLocaleDateString() : 'Current session'}
+                    {telemetrySummary.latestContextPct}% /{' '}
+                    {formatContextWindow(telemetrySummary.ctxWindow)}
                   </span>
                 </div>
-                <div>
-                  Model: <span className="font-medium text-foreground">{getModelInfo(tab?.model ?? '').label}</span>
-                </div>
-              </div>
+              )}
             </div>
           </div>
         )}

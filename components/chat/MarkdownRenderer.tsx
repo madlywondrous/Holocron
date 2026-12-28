@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useCallback } from 'react'
+import { Check, Copy } from 'lucide-react'
 import ReactMarkdown, { type Components, type Options as ReactMarkdownOptions } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -45,16 +46,12 @@ function CodeBlockCopyButton({ code }: { code: string }) {
     >
       {copied ? (
         <>
-          <svg className="h-3 w-3 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-          </svg>
+          <Check className="h-3 w-3 text-emerald-500" strokeWidth={2} />
           Copied
         </>
       ) : (
         <>
-          <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-          </svg>
+          <Copy className="h-3 w-3" strokeWidth={1.7} />
           Copy
         </>
       )}
@@ -74,13 +71,13 @@ function extractTextContent(node: React.ReactNode): string {
 }
 
 const markdownComponents: Components = {
-  h1: ({ children }) => <h1 className="first:mt-0 mb-3 mt-4 text-2xl font-bold text-foreground">{children}</h1>,
-  h2: ({ children }) => <h2 className="first:mt-0 mb-2 mt-3 text-xl font-bold text-foreground">{children}</h2>,
-  h3: ({ children }) => <h3 className="first:mt-0 mb-2 mt-3 text-lg font-semibold text-foreground">{children}</h3>,
-  h4: ({ children }) => <h4 className="first:mt-0 mb-1 mt-2 text-base font-semibold text-foreground">{children}</h4>,
-  h5: ({ children }) => <h5 className="first:mt-0 mb-1 mt-2 text-sm font-semibold text-foreground">{children}</h5>,
-  h6: ({ children }) => <h6 className="first:mt-0 mb-1 mt-2 text-sm font-medium text-foreground">{children}</h6>,
-  p: ({ children }) => <p className="last:mb-0 mb-4 leading-relaxed text-foreground/90">{children}</p>,
+  h1: ({ children }) => <h1 className="first:mt-0 mb-2.5 mt-4 text-lg font-bold text-foreground">{children}</h1>,
+  h2: ({ children }) => <h2 className="first:mt-0 mb-2 mt-3.5 text-base font-bold text-foreground">{children}</h2>,
+  h3: ({ children }) => <h3 className="first:mt-0 mb-1.5 mt-3 text-[15px] font-semibold text-foreground">{children}</h3>,
+  h4: ({ children }) => <h4 className="first:mt-0 mb-1 mt-2 text-sm font-semibold text-foreground">{children}</h4>,
+  h5: ({ children }) => <h5 className="first:mt-0 mb-1 mt-2 text-xs font-semibold text-foreground">{children}</h5>,
+  h6: ({ children }) => <h6 className="first:mt-0 mb-1 mt-2 text-xs font-medium text-foreground">{children}</h6>,
+  p: ({ children }) => <p className="last:mb-0 mb-3 leading-6 text-foreground/90">{children}</p>,
   strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
   em: ({ children }) => <em className="italic text-foreground/90">{children}</em>,
   del: ({ children }) => <del className="line-through text-foreground/70">{children}</del>,
@@ -103,7 +100,7 @@ const markdownComponents: Components = {
     const codeText = extractTextContent(children)
     return (
       <div className="group relative my-4">
-        <pre className="overflow-x-auto rounded-lg border border-border/60 bg-card/50 p-4 font-mono text-sm leading-relaxed">
+        <pre className="overflow-x-auto rounded-lg border border-border/60 bg-card/50 p-3 font-mono text-[13px] leading-relaxed">
           {children}
         </pre>
         <CodeBlockCopyButton code={codeText} />
@@ -166,7 +163,7 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({ content, 
   }
 
       return (
-    <div className={cn('markdown-body text-base leading-relaxed', className)}>
+    <div className={cn('markdown-body text-sm leading-6', className)}>
       <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
         {processedContent}
       </ReactMarkdown>

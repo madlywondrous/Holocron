@@ -1,23 +1,87 @@
-import React, { useRef } from 'react'
+import React, { useRef, useState, useEffect } from 'react'
+import { ArrowRight, BarChart3, Clipboard, Code2, Eye, EyeOff, FileText, Lightbulb, Loader2, X } from 'lucide-react'
 import { MessageInput } from './MessageInput'
 import { MessageList } from './MessageList'
+import { AsciiDotField } from '@/components/ui/ascii-dot-field'
+import { HolocronLogo } from '@/components/ui/holocron-logo'
+import { ProviderLogoStrip } from '@/components/ui/provider-logos'
+import { ProviderSelect } from '@/components/ui/provider-select'
 import { useChat } from '@/hooks/useChat'
 import { useChatStore } from '@/lib/store'
 import { useAPIKeyStore } from '@/lib/api-key-store'
+import { getModelInfo } from '@/lib/models'
+import { cn } from '@/lib/utils'
+import {
+  CLOUD_PROVIDER_PRESETS,
+  detectPresetFromApiKey,
+  getCloudPresetById,
+} from '@/lib/providers-catalog'
 
 interface ChatContainerProps {
   sessionId: string
   tabId: string
 }
 
+const STARTER_SUGGESTIONS = [
+  {
+    Icon: Code2,
+    text: 'Write code',
+    prompt: 'Help me design and write clean, well-tested code for a new feature.',
+  },
+  {
+    Icon: FileText,
+    text: 'Draft an essay',
+    prompt: 'Help me outline and draft a clear, persuasive essay.',
+  },
+  {
+    Icon: Lightbulb,
+    text: 'Brainstorm ideas',
+    prompt: 'Brainstorm five practical project ideas with pros, cons, and next steps.',
+  },
+  {
+    Icon: BarChart3,
+    text: 'Analyze data',
+    prompt: 'Help me analyze a dataset, spot key patterns, and summarize findings.',
+  },
+]
+
 export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
-  const { tab, messages, models, hasApiKey, isLoading, error, sendMessage, editMessage, regenerateResponse, deleteTurn, changeModel, stop } = useChat(
-    sessionId,
-    tabId,
-  )
+  const {
+    tab,
+    messages,
+    models,
+    hasApiKey,
+    isLoading,
+    error,
+    sendMessage,
+    editMessage,
+    regenerateResponse,
+    deleteTurn,
+    changeModel,
+    updateTabSettings,
+    stop,
+  } = useChat(sessionId, tabId)
   const setShowSettings = useChatStore((s) => s.setShowSettings)
-  const activeProvider = useAPIKeyStore((s) => s.provider)
+  const updateTab = useChatStore((s) => s.updateTab)
+  const upsertEndpoint = useAPIKeyStore((s) => s.upsertEndpoint)
+  const setDiscoveredModels = useAPIKeyStore((s) => s.setDiscoveredModels)
+  const setProvider = useAPIKeyStore((s) => s.setProvider)
+
   const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const [dismissedError, setDismissedError] = useState<string | null>(null)
+
+  // Quick Key Onboarding state on the welcome screen (defaults to Auto-Detect)
+  const [quickKey, setQuickKey] = useState('')
+  const [quickPresetId, setQuickPresetId] = useState('auto')
+  const [quickConnecting, setQuickConnecting] = useState(false)
+  const [quickError, setQuickError] = useState<string | null>(null)
+  const [showQuickKey, setShowQuickKey] = useState(false)
+
+  useEffect(() => {
+    if (!error) {
+      setDismissedError(null)
+    }
+  }, [error])
 
   if (!tab) {
     return (
@@ -27,35 +91,215 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
     )
   }
 
+  const handleQuickKeyChange = (val: string) => {
+    setQuickKey(val)
+    setQuickError(null)
+    const detected = detectPresetFromApiKey(val)
+    if (detected) {
+      setQuickPresetId(detected.id)
+    }
+  }
+
+  const handleQuickConnect = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmedKey = quickKey.trim()
+    if (!trimmedKey || quickConnecting) return
+
+    const detected = detectPresetFromApiKey(trimmedKey)
+    const explicitPreset = quickPresetId !== 'auto' ? getCloudPresetById(quickPresetId) : undefined
+    const activePreset = detected ?? explicitPreset
+
+    setQuickConnecting(true)
+    setQuickError(null)
+
+    try {
+      const res = await fetch('/api/models/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: activePreset?.providerKey ?? 'auto',
+          presetId: activePreset?.id ?? 'auto',
+          apiKey: trimmedKey,
+          baseUrl: activePreset?.baseUrl ?? '',
+        }),
+      })
+      const data = await res.json()
+
+      if (!data?.ok || !Array.isArray(data.models) || data.models.length === 0) {
+        setQuickError(data?.error || 'Could not verify this API key. Check your key or provider selection.')
+        return
+      }
+
+      const resolvedPreset =
+        getCloudPresetById(data.presetId || activePreset?.id) ?? CLOUD_PROVIDER_PRESETS[0]
+
+      const savedEp = upsertEndpoint({
+        name: data.providerName || resolvedPreset.name,
+        presetId: resolvedPreset.id,
+        kind: 'api',
+        protocol: resolvedPreset.protocol,
+        baseUrl: data.baseUrl || resolvedPreset.baseUrl,
+        apiKey: trimmedKey,
+        enabled: true,
+        online: true,
+        latencyMs: data.latencyMs,
+        lastCheckedAt: new Date().toISOString(),
+        models: data.models,
+        hiddenModels: [],
+      })
+
+      setProvider(resolvedPreset.providerKey)
+      setDiscoveredModels(resolvedPreset.providerKey, data.models)
+
+      if (data.models[0]?.id) {
+        updateTab(sessionId, tabId, { model: data.models[0].id })
+      }
+      setQuickKey('')
+
+      // Automatically probe up to 15 top models in the background and hide any without access/quota
+      const probeModelIds = data.models.slice(0, 15).map((m: { id: string }) => m.id)
+      if (probeModelIds.length > 0) {
+        fetch('/api/models/probe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: resolvedPreset.providerKey,
+            protocol: resolvedPreset.protocol,
+            apiKey: trimmedKey,
+            baseUrl: data.baseUrl || resolvedPreset.baseUrl,
+            modelIds: probeModelIds,
+          }),
+        })
+          .then((r) => r.json())
+          .then((probeData) => {
+            if (!probeData?.ok) return
+            const hideIds: string[] = Array.isArray(probeData.hideIds) ? probeData.hideIds : []
+            const hideFn = useAPIKeyStore.getState().hideEndpointModel
+            for (const hid of hideIds) {
+              hideFn(savedEp.id, hid)
+            }
+            const okIds: string[] = Array.isArray(probeData.accessibleIds) ? probeData.accessibleIds : []
+            useAPIKeyStore.getState().setEndpointVerifiedModels(savedEp.id, okIds)
+            if (okIds.length > 0) {
+              updateTab(sessionId, tabId, { model: okIds[0] })
+            }
+          })
+          .catch(() => {})
+      }
+    } catch (err) {
+      setQuickError(err instanceof Error ? err.message : 'Failed to verify API key.')
+    } finally {
+      setQuickConnecting(false)
+    }
+  }
+
   if (!hasApiKey) {
     return (
-      <div className="relative flex flex-1 items-center justify-center p-8 text-muted-foreground animate-in fade-in duration-700">
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-grid-white/[0.02] bg-[size:60px_60px]">
-          <div className="absolute inset-0 bg-background/90 [mask-image:radial-gradient(ellipse_at_center,transparent_20%,black)]" />
-        </div>
-        
-        <div className="relative max-w-lg text-center space-y-8 z-10">
-          <div className="space-y-6">
-            <div className="w-full flex justify-center">
-              <pre className="text-[0.85rem] sm:text-xl md:text-3xl lg:text-4xl font-mono text-logo-gradient font-bold select-none text-left overflow-visible" style={{ lineHeight: 1.05 }}>
-{`█  █ █▀▀█ █    █▀▀█ █▀▀▀ █▀▀█ █▀▀█ █▄ █
-█▀▀█ █  █ █    █  █ █    █▀▀▄ █  █ █ ▀█
-▀  ▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀  ▀ ▀▀▀▀ ▀  ▀`}
-              </pre>
-            </div>
-            <p className="text-base text-muted-foreground/80 max-w-[80%] mx-auto leading-relaxed mt-4">
-              Experience the next generation of AI chat. Add your API key to unlock powerful local models securely stored in your browser.
-            </p>
+      <div className="relative flex flex-1 items-center justify-center overflow-hidden p-6 text-muted-foreground animate-in fade-in duration-300">
+        <AsciiDotField />
+
+        {/* Soft radial scrim behind hero content so text always reads crisply */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[720px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-background/85 blur-3xl"
+        />
+
+        <div className="relative z-10 w-full max-w-xl flex flex-col items-center gap-7 text-center">
+          <div className="flex flex-col items-center gap-3.5">
+            <HolocronLogo className="h-10 w-10 text-foreground" />
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
+              All your AI, one calm workspace.
+            </h1>
           </div>
-          
-          <div className="pt-4">
-            <button
-              onClick={() => setShowSettings(true)}
-              className="rounded-full bg-foreground px-8 py-3.5 text-sm font-semibold text-background shadow-lg shadow-foreground/10 transition-all hover:bg-foreground/90 hover:scale-105 active:scale-95 flex items-center gap-2 mx-auto"
-            >
-              <span className="material-symbols-outlined text-[18px]">key</span>
-              Configure API Key
-            </button>
+
+          <form onSubmit={handleQuickConnect} className="relative z-30 w-full space-y-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex flex-1 min-w-0 items-center gap-1.5 rounded-2xl border border-border/80 bg-background/90 p-1.5 shadow-[0_12px_36px_-14px_rgba(0,0,0,0.5)] backdrop-blur-xl transition-colors focus-within:border-foreground/35">
+                <ProviderSelect
+                  value={quickPresetId}
+                  onChange={setQuickPresetId}
+                  options={[
+                    { id: 'auto', name: 'Auto-Detect' },
+                    ...CLOUD_PROVIDER_PRESETS.filter((p) => p.id !== 'custom-api').map((preset) => ({
+                      id: preset.id,
+                      name: preset.name,
+                    })),
+                  ]}
+                />
+
+                <span className="h-5 w-px bg-border/70 mx-0.5 shrink-0" />
+
+                <input
+                  type={showQuickKey ? 'text' : 'password'}
+                  value={quickKey}
+                  onChange={(e) => handleQuickKeyChange(e.target.value)}
+                  placeholder="Drop a key to wake Holocron..."
+                  className="h-10 flex-1 min-w-0 bg-transparent px-2 font-mono text-xs text-foreground placeholder:text-muted-foreground/70 outline-none"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => setShowQuickKey((v) => !v)}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-border/60 bg-card/60 text-muted-foreground hover:border-border hover:bg-muted/70 hover:text-foreground transition-colors shrink-0"
+                  aria-label={showQuickKey ? 'Hide key' : 'Show key'}
+                  title={showQuickKey ? 'Hide key' : 'Show key'}
+                >
+                  {showQuickKey ? (
+                    <EyeOff className="h-4 w-4" strokeWidth={1.6} />
+                  ) : (
+                    <Eye className="h-4 w-4" strokeWidth={1.6} />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const text = await navigator.clipboard.readText()
+                      if (text.trim()) handleQuickKeyChange(text.trim())
+                    } catch {
+                      setQuickError('Clipboard access blocked. Paste with ⌘V / Ctrl+V.')
+                    }
+                  }}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-border/60 bg-card/60 text-muted-foreground hover:border-border hover:bg-muted/70 hover:text-foreground transition-colors shrink-0"
+                  aria-label="Paste API key from clipboard"
+                  title="Paste"
+                >
+                  <Clipboard className="h-4 w-4" strokeWidth={1.6} />
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-border/80 bg-background/90 p-1.5 shadow-[0_12px_36px_-14px_rgba(0,0,0,0.5)] backdrop-blur-xl shrink-0">
+                <button
+                  type="submit"
+                  disabled={!quickKey.trim() || quickConnecting}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-border/60 bg-foreground text-background hover:bg-foreground/90 disabled:opacity-35 transition-colors"
+                  aria-label="Connect API key"
+                  title={quickConnecting ? 'Connecting...' : 'Connect'}
+                >
+                  {quickConnecting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.8} />
+                  ) : (
+                    <ArrowRight className="h-4 w-4" strokeWidth={1.8} />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {quickError && (
+              <p className="text-xs text-destructive text-center">{quickError}</p>
+            )}
+          </form>
+
+          <div className="relative z-10 flex flex-col items-center gap-3.5 pt-1">
+            <ProviderLogoStrip className="gap-5 text-muted-foreground/75" />
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground/75 tracking-wide">
+              <span>Any model</span>
+              <span className="h-3 w-px bg-border/80" aria-hidden="true" />
+              <span>Cross-chat memory</span>
+              <span className="h-3 w-px bg-border/80" aria-hidden="true" />
+              <span>Local &amp; private</span>
+            </div>
           </div>
         </div>
       </div>
@@ -63,12 +307,22 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
   }
 
   const hasMessages = messages.length > 0
+  const modelLabel = getModelInfo(tab.model, models).label
+  const showErrorBanner = Boolean(error && error !== dismissedError)
 
   return (
     <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden">
-      {error && (
-        <div className="border-b border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive sm:px-6">
-          {error}
+      {showErrorBanner && (
+        <div className="z-20 flex items-center justify-between gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2.5 text-xs sm:text-sm text-destructive sm:px-6">
+          <span className="break-words">{error}</span>
+          <button
+            type="button"
+            onClick={() => setDismissedError(error)}
+            className="rounded p-1 text-destructive/80 hover:bg-destructive/15 hover:text-destructive shrink-0"
+            title="Dismiss error"
+          >
+            <X className="h-4 w-4" strokeWidth={1.7} />
+          </button>
         </div>
       )}
 
@@ -78,78 +332,69 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
             ref={scrollContainerRef}
             messages={messages}
             modelId={tab.model}
+            availableModels={models}
             isLoading={isLoading}
             onDeleteTurn={deleteTurn}
             onRegenerateResponse={regenerateResponse}
             onEditMessage={editMessage}
           />
 
-          {/* Floating input — sits at the bottom above the message list */}
-          <div className="absolute bottom-0 left-0 right-0 z-30 pt-12 pb-6">
-            {/* iOS-style borderless blur fade */}
-            <div className="pointer-events-none absolute inset-0 backdrop-blur-xl bg-background/40 [mask-image:linear-gradient(to_top,black_70%,transparent)]" />
-            
-            <div className="relative mx-auto max-w-4xl px-4 sm:px-6">
-              <div className="pointer-events-auto rounded-3xl border border-border/60 bg-background/95 p-2 shadow-[0_0_40px_-10px_rgba(0,0,0,0.3)] backdrop-blur-md ring-1 ring-foreground/5 transition-all hover:shadow-[0_0_40px_-10px_rgba(0,0,0,0.4)]">
-                <MessageInput
-                  onSendMessage={sendMessage}
-                  onModelChange={changeModel}
-                  placeholder="Ask a follow-up..."
-                  modelId={tab.model}
-                  availableModels={models}
-                  isLoading={isLoading}
-                  onStop={isLoading ? stop : undefined}
-                  allowCustomModel={activeProvider === 'openrouter'}
-                  floating
-                />
-              </div>
+          <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-30 pt-8 pb-5">
+            <div className="pointer-events-none absolute inset-0 backdrop-blur-xl bg-background/50 [mask-image:linear-gradient(to_top,black_65%,transparent)]" />
+
+            <div className="pointer-events-auto relative mx-auto max-w-3xl px-4 sm:px-5">
+              <MessageInput
+                onSendMessage={sendMessage}
+                onModelChange={changeModel}
+                onUpdateSettings={updateTabSettings}
+                tabSettings={tab.settings}
+                placeholder="Ask a follow-up..."
+                modelId={tab.model}
+                availableModels={models}
+                isLoading={isLoading}
+                onStop={isLoading ? stop : undefined}
+                floating
+              />
             </div>
           </div>
         </>
       ) : (
-        <div className="relative flex flex-1 min-h-0 items-center justify-center p-4 animate-in fade-in duration-700">
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-grid-white/[0.02] bg-[size:60px_60px]">
-            <div className="absolute inset-0 bg-background/90 [mask-image:radial-gradient(ellipse_at_center,transparent_20%,black)]" />
-          </div>
+        <div className="relative flex flex-1 min-h-0 items-center justify-center p-4 animate-in fade-in duration-500 overflow-hidden">
+          <AsciiDotField />
 
           <div className="relative w-full max-w-3xl z-10 flex flex-col items-center">
-            <div className="mb-12 text-center space-y-6">
-              <div className="w-full flex justify-center">
-                <pre className="text-[0.85rem] sm:text-xl md:text-3xl lg:text-4xl font-mono text-logo-gradient font-bold select-none text-left overflow-visible" style={{ lineHeight: 1.05 }}>
-{`█  █ █▀▀█ █    █▀▀█ █▀▀▀ █▀▀█ █▀▀█ █▄ █
-█▀▀█ █  █ █    █  █ █    █▀▀▄ █  █ █ ▀█
-▀  ▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀  ▀ ▀▀▀▀ ▀  ▀`}
-                </pre>
-              </div>
-              <p className="text-sm font-medium text-muted-foreground uppercase tracking-widest mt-4">What can I help you with?</p>
+            <div className="mb-8 flex flex-col items-center text-center space-y-3">
+              <HolocronLogo className="h-9 w-9 text-foreground" />
+              <p className="text-sm text-muted-foreground">
+                What can I help you with?
+              </p>
             </div>
-            
-            <div className="w-full max-w-2xl mb-8">
+
+            <div className="relative z-30 w-full max-w-2xl mb-6">
               <MessageInput
                 onSendMessage={sendMessage}
                 onModelChange={changeModel}
-                placeholder={activeProvider === 'openrouter' ? 'Ask anything...' : 'Ask Gemini anything...'}
+                onUpdateSettings={updateTabSettings}
+                tabSettings={tab.settings}
+                placeholder={`Ask ${modelLabel} anything...`}
                 modelId={tab.model}
                 availableModels={models}
                 isLoading={isLoading}
-                allowCustomModel={activeProvider === 'openrouter'}
                 centered
               />
             </div>
-            
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-2xl mt-4">
-              {[
-                { icon: 'code', text: 'Write code' },
-                { icon: 'edit_document', text: 'Draft an essay' },
-                { icon: 'lightbulb', text: 'Brainstorm ideas' },
-                { icon: 'analytics', text: 'Analyze data' },
-              ].map((suggestion, i) => (
-                <button 
+
+            <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-2xl">
+              {STARTER_SUGGESTIONS.map(({ Icon, text, prompt }, i) => (
+                <button
                   key={i}
-                  className="flex flex-col items-center gap-2 rounded-2xl border border-border/40 bg-secondary/20 p-4 text-muted-foreground hover:bg-secondary/60 hover:text-foreground transition-all duration-200"
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => sendMessage(prompt)}
+                  className="flex flex-col items-center gap-2 rounded-xl border border-border/50 bg-background/80 p-3.5 text-muted-foreground backdrop-blur-md hover:border-border hover:bg-secondary/60 hover:text-foreground transition-all duration-200 disabled:opacity-50"
                 >
-                  <span className="material-symbols-outlined text-[20px] opacity-70">{suggestion.icon}</span>
-                  <span className="text-xs font-medium">{suggestion.text}</span>
+                  <Icon className="h-4 w-4 opacity-80" strokeWidth={1.6} />
+                  <span className="text-xs font-medium">{text}</span>
                 </button>
               ))}
             </div>

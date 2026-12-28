@@ -1,9 +1,11 @@
 'use client'
 
 import React from 'react'
+import { Download, Layers, Pencil, Settings, SquarePen, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { RenameDialog } from '@/components/ui/rename-dialog'
+import { exportTabAsMarkdown } from '@/lib/chat-export'
 import { useChatStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 
@@ -18,16 +20,16 @@ export function Sidebar() {
 
   const setShowSessionPalette = useChatStore((s) => s.setShowSessionPalette)
   const setShowSearchPalette = useChatStore((s) => s.setShowSearchPalette)
+  const setShowSettings = useChatStore((s) => s.setShowSettings)
 
   const handleOpenSessions = React.useCallback(() => {
     setShowSearchPalette(false)
     setShowSessionPalette(true)
   }, [setShowSearchPalette, setShowSessionPalette])
 
-  const handleOpenSearch = React.useCallback(() => {
-    setShowSessionPalette(false)
-    setShowSearchPalette(true)
-  }, [setShowSessionPalette, setShowSearchPalette])
+  const handleOpenSettings = React.useCallback(() => {
+    setShowSettings(true)
+  }, [setShowSettings])
   const [renamingTabId, setRenamingTabId] = React.useState<string | null>(null)
   const [renameValue, setRenameValue] = React.useState('')
   const [deletingTabId, setDeletingTabId] = React.useState<string | null>(null)
@@ -78,46 +80,34 @@ export function Sidebar() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden border-r border-border/60 bg-card/35 backdrop-blur">
-      <div className="flex items-center justify-between px-3 py-3 border-b border-border/50 shrink-0 gap-2">
-        <button
-          onClick={handleOpenSearch}
-          className="flex-1 flex items-center gap-2 h-8 px-2.5 rounded-md bg-secondary text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors text-sm"
-          title="Search (⌘K)"
-          aria-label="Search"
+      <div className="flex items-center justify-between px-3 py-3 shrink-0 gap-2">
+        <Button
+          variant="secondary"
+          onClick={handleCreateTab}
+          disabled={!activeSession}
+          className="flex-1 h-8 gap-2 justify-center px-3 text-xs font-medium transition-colors"
+          title="New Chat"
+          aria-label="New Chat"
         >
-          <span className="material-symbols-outlined text-[18px]">search</span>
-          <span className="font-medium">Search...</span>
-        </button>
-        
-        <div className="flex items-center gap-1 shrink-0">
-          <Button
-            variant="secondary"
-            size="icon"
-            onClick={handleCreateTab}
-            disabled={!activeSession}
-            className="h-8 w-8 shrink-0 transition-colors"
-            title="New Chat"
-            aria-label="New Chat"
-          >
-            <span className="material-symbols-outlined text-[20px]">edit_square</span>
-          </Button>
+          <SquarePen className="h-3.5 w-3.5" strokeWidth={1.7} />
+          <span>New Chat</span>
+        </Button>
 
-          <Button
-            variant="secondary"
-            size="icon"
-            onClick={handleOpenSessions}
-            className="h-8 w-8 shrink-0 transition-all duration-200"
-            title="Open sessions (⌘/)"
-            aria-label="Open sessions"
-          >
-            <span className="material-symbols-outlined text-[20px]">workspaces</span>
-          </Button>
-        </div>
+        <Button
+          variant="secondary"
+          size="icon"
+          onClick={handleOpenSessions}
+          className="h-8 w-8 shrink-0 transition-all duration-200"
+          title="Open sessions (⌘/)"
+          aria-label="Open sessions"
+        >
+          <Layers className="h-4 w-4" strokeWidth={1.7} />
+        </Button>
       </div>
 
       <div className="flex-1 overflow-y-auto px-2 py-3 space-y-2">
         {!activeSession || activeSession.tabs.length === 0 ? (
-          <div className="mt-6 text-center text-base text-muted-foreground/80 px-3">
+          <div className="mt-6 text-center text-sm text-muted-foreground/80 px-3">
             <p>{activeSession ? 'Create a tab to begin chatting.' : 'Pick or create a session first.'}</p>
           </div>
         ) : (
@@ -125,7 +115,7 @@ export function Sidebar() {
             <div
               key={tab.id}
               className={cn(
-                'group flex h-9 w-full items-center gap-2 rounded-md border pl-3 pr-1 text-base font-medium transition-all backdrop-blur-sm',
+                'group flex h-8 w-full items-center gap-2 rounded-lg border pl-2.5 pr-1 text-sm font-medium transition-all backdrop-blur-sm',
                 activeSession.activeTabId === tab.id
                   ? 'border-primary/60 bg-primary/15 text-foreground shadow-sm'
                   : 'border-transparent bg-background/60 text-muted-foreground hover:text-foreground hover:bg-muted/40'
@@ -141,17 +131,32 @@ export function Sidebar() {
 
                 {/* Action Buttons - Reveal on Hover */}
                 <div className="flex items-center gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 transition-opacity duration-200">
+                  {/* Export Markdown Button */}
+                  {tab.messages.length > 0 && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        exportTabAsMarkdown(activeSession.name, tab)
+                      }}
+                      className="h-6 w-6 flex items-center justify-center text-muted-foreground hover:text-foreground bg-background border border-border/70 hover:bg-muted rounded-md transition-colors flex-shrink-0"
+                      title="Export Markdown"
+                      aria-label="Export tab as Markdown"
+                    >
+                      <Download className="h-3 w-3" strokeWidth={1.7} />
+                    </button>
+                  )}
+
                   {/* Rename Button */}
                   <button
                     onClick={(e) => {
                       e.stopPropagation()
                       handleStartRename(tab.id, tab.name)
                     }}
-                    className="h-7 w-7 flex items-center justify-center text-muted-foreground hover:text-foreground bg-background border border-border hover:bg-muted rounded transition-colors flex-shrink-0"
+                    className="h-6 w-6 flex items-center justify-center text-muted-foreground hover:text-foreground bg-background border border-border/70 hover:bg-muted rounded-md transition-colors flex-shrink-0"
                     title="Rename"
                     aria-label="Rename tab"
                   >
-                    <span className="material-symbols-outlined text-xl">edit</span>
+                    <Pencil className="h-3 w-3" strokeWidth={1.7} />
                   </button>
 
                   {/* Delete Button */}
@@ -160,17 +165,30 @@ export function Sidebar() {
                       e.stopPropagation()
                       setDeletingTabId(tab.id)
                     }}
-                    className="h-7 w-7 flex items-center justify-center text-muted-foreground hover:text-destructive bg-background border border-border hover:bg-destructive/10 rounded transition-colors flex-shrink-0"
+                    className="h-6 w-6 flex items-center justify-center text-muted-foreground hover:text-destructive bg-background border border-border/70 hover:bg-destructive/10 rounded-md transition-colors flex-shrink-0"
                     title="Close tab"
                     aria-label="Close tab"
                   >
-                    <span className="material-symbols-outlined text-xl">close</span>
+                    <X className="h-3.5 w-3.5" strokeWidth={1.7} />
                   </button>
                 </div>
               </>
             </div>
           ))
         )}
+      </div>
+
+      <div className="flex items-center justify-end gap-1 px-3 py-2 shrink-0">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={handleOpenSettings}
+          className="h-8 w-8 text-muted-foreground transition-all duration-200"
+          aria-label="Open settings"
+          title="Settings & API Keys"
+        >
+          <Settings className="h-4 w-4" strokeWidth={1.7} />
+        </Button>
       </div>
 
       {renamingTabId && (

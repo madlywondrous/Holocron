@@ -1,9 +1,27 @@
 import type { UIMessage } from 'ai'
 import { DEFAULT_MODEL, isSupportedModel } from '@/lib/models'
 
+export interface ChatMessageUsage {
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  reasoningTokens?: number
+  responseTimeMs?: number
+  ttftMs?: number
+  tokensPerSecond?: number
+  contextWindow?: number
+  contextPercent?: number
+  costUsd?: number | null
+  isEstimated?: boolean
+  memoriesUsed?: number
+  ragChunksUsed?: number
+  wasCompacted?: boolean
+}
+
 export interface ChatMessageMetadata {
   createdAt?: string
   model?: string
+  usage?: ChatMessageUsage
 }
 
 export type ChatMessage = UIMessage<ChatMessageMetadata>
@@ -24,6 +42,30 @@ function normalizeTimestamp(value: unknown): string {
   return new Date().toISOString()
 }
 
+function normalizeUsage(value: unknown): ChatMessageUsage | undefined {
+  if (!isRecord(value)) return undefined
+  const inputTokens = Number(value.inputTokens) || 0
+  const outputTokens = Number(value.outputTokens) || 0
+  const totalTokens = Number(value.totalTokens) || inputTokens + outputTokens
+
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    reasoningTokens: typeof value.reasoningTokens === 'number' ? value.reasoningTokens : undefined,
+    responseTimeMs: typeof value.responseTimeMs === 'number' ? value.responseTimeMs : undefined,
+    ttftMs: typeof value.ttftMs === 'number' ? value.ttftMs : undefined,
+    tokensPerSecond: typeof value.tokensPerSecond === 'number' ? value.tokensPerSecond : undefined,
+    contextWindow: typeof value.contextWindow === 'number' ? value.contextWindow : undefined,
+    contextPercent: typeof value.contextPercent === 'number' ? value.contextPercent : undefined,
+    costUsd: typeof value.costUsd === 'number' || value.costUsd === null ? value.costUsd : undefined,
+    isEstimated: typeof value.isEstimated === 'boolean' ? value.isEstimated : undefined,
+    memoriesUsed: typeof value.memoriesUsed === 'number' ? value.memoriesUsed : undefined,
+    ragChunksUsed: typeof value.ragChunksUsed === 'number' ? value.ragChunksUsed : undefined,
+    wasCompacted: typeof value.wasCompacted === 'boolean' ? value.wasCompacted : undefined,
+  }
+}
+
 export function normalizeStoredMessage(value: unknown): ChatMessage | null {
   if (!isRecord(value)) {
     return null
@@ -39,6 +81,7 @@ export function normalizeStoredMessage(value: unknown): ChatMessage | null {
   const legacyModel = typeof value.model === 'string' ? value.model : undefined
   const metadataModel = typeof metadata.model === 'string' ? metadata.model : undefined
   const model = metadataModel ?? legacyModel
+  const usage = normalizeUsage(metadata.usage)
 
   const parts = Array.isArray(value.parts)
     ? value.parts
@@ -52,6 +95,7 @@ export function normalizeStoredMessage(value: unknown): ChatMessage | null {
     metadata: {
       createdAt,
       model: model ? (isSupportedModel(model) ? model : DEFAULT_MODEL) : undefined,
+      usage,
     },
     parts: parts as ChatMessage['parts'],
   }

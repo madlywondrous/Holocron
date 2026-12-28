@@ -1,232 +1,1349 @@
 'use client'
 
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useRef } from 'react'
+import { useTheme } from 'next-themes'
+import {
+  Brain,
+  ChevronDown,
+  ChevronUp,
+  Contrast,
+  Database,
+  Download,
+  Eye,
+  EyeOff,
+  Key,
+  Moon,
+  Palette,
+  Server,
+  Sun,
+  Upload,
+  X,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
-import { useAPIKeyStore } from '@/lib/api-key-store'
-import { getModelsForProvider } from '@/lib/models'
-import type { Provider } from '@/lib/models'
+import { EndpointRowCard } from '@/components/chat/settings/EndpointRowCard'
+import { useAPIKeyStore, type ConfiguredEndpoint } from '@/lib/api-key-store'
+import type { ModelInfo } from '@/lib/models'
+import {
+  CLOUD_PROVIDER_PRESETS,
+  detectPresetFromApiKey,
+  detectPresetFromUrl,
+  getCloudPresetById,
+} from '@/lib/providers-catalog'
+import { useMemoryStore, type MemoryCategory } from '@/lib/memory-store'
+import { exportSessionsAsJson, parseImportedSessionsJson } from '@/lib/chat-export'
 import { cn } from '@/lib/utils'
 import { useChatStore } from '@/lib/store'
 
+type SettingsSection = 'keys' | 'local' | 'memory' | 'appearance' | 'data'
+
+function ToggleRow({
+  title,
+  description,
+  checked,
+  onToggle,
+}: {
+  title: string
+  description: string
+  checked: boolean
+  onToggle: () => void
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-2.5">
+      <div className="min-w-0">
+        <div className="text-sm font-medium text-foreground">{title}</div>
+        <div className="text-xs text-muted-foreground">{description}</div>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={onToggle}
+        className={cn(
+          'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors',
+          checked
+            ? 'border-foreground bg-foreground'
+            : 'border-border bg-muted',
+        )}
+      >
+        <span
+          className={cn(
+            'inline-block h-3.5 w-3.5 rounded-full bg-background transition-transform',
+            checked ? 'translate-x-4' : 'translate-x-0.5',
+          )}
+        />
+      </button>
+    </div>
+  )
+}
+
 export function SettingsView() {
   const store = useAPIKeyStore()
-  const { provider, setProvider } = store
-  const showSettings = useChatStore(s => s.showSettings)
-  const setShowSettings = useChatStore(s => s.setShowSettings)
-  
-  const [draftKeys, setDraftKeys] = useState<Record<Provider, string>>({
-    google: '',
-    openrouter: '',
-    openai: '',
-    anthropic: '',
-    xai: '',
-    groq: ''
-  })
+  const {
+    endpoints: rawEndpoints,
+    favoriteModels: rawFavoriteModels,
+    upsertEndpoint,
+    removeEndpoint,
+    toggleEndpointEnabled,
+    updateEndpointStatus,
+    toggleEndpointModelHidden,
+    hideEndpointModel,
+    setEndpointVerifiedModels,
+    setAllEndpointModelsHidden,
+    setDiscoveredModels,
+    setVerifyStatus,
+    toggleFavoriteModel,
+  } = store
+
+  const endpoints = useMemo(
+    () => (Array.isArray(rawEndpoints) ? rawEndpoints : []),
+    [rawEndpoints],
+  )
+  const favoriteModels = useMemo(
+    () => (Array.isArray(rawFavoriteModels) ? rawFavoriteModels : []),
+    [rawFavoriteModels],
+  )
+
+  const showSettings = useChatStore((s) => s.showSettings)
+  const setShowSettings = useChatStore((s) => s.setShowSettings)
+  const sessions = useChatStore((s) => s.sessions)
+  const replaceSessions = useChatStore((s) => s.replaceSessions)
+  const backendSynced = useChatStore((s) => s.backendSynced)
+  const importFileRef = useRef<HTMLInputElement>(null)
+  const [dataFeedback, setDataFeedback] = useState<string | null>(null)
+
+  const {
+    memories: rawMemories,
+    ragDocuments: rawRagDocuments,
+    memoryEnabled,
+    ragEnabled,
+    contextCompactionEnabled,
+    contextThresholdPercent,
+    addMemory,
+    removeMemory,
+    clearMemories,
+    tidyMemories,
+    addRagDocument,
+    removeRagDocument,
+    clearRagDocuments,
+    setMemoryEnabled,
+    setRagEnabled,
+    setContextCompactionEnabled,
+    setContextThresholdPercent,
+    syncWithBackend,
+  } = useMemoryStore()
+
+  const memories = useMemo(
+    () => (Array.isArray(rawMemories) ? rawMemories : []),
+    [rawMemories],
+  )
+  const ragDocuments = useMemo(
+    () => (Array.isArray(rawRagDocuments) ? rawRagDocuments : []),
+    [rawRagDocuments],
+  )
+
+  const [activeSection, setActiveSection] = useState<SettingsSection>('keys')
+  const { theme, setTheme } = useTheme()
+
+  // API Key form state
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('auto')
+  const [apiBaseUrl, setApiBaseUrl] = useState<string>('')
+  const [apiCustomLabel, setApiCustomLabel] = useState<string>('')
+  const [apiKeyInput, setApiKeyInput] = useState<string>('')
   const [showKey, setShowKey] = useState(false)
+  const [isAddingApi, setIsAddingApi] = useState(false)
+  const [apiFeedback, setApiFeedback] = useState<{
+    type: 'success' | 'error' | 'info'
+    text: string
+  } | null>(null)
+
+  // Local server form state
+  const [localUrl, setLocalUrl] = useState<string>('http://localhost:11434/v1')
+  const [localName, setLocalName] = useState<string>('Ollama')
+  const [localApiKey, setLocalApiKey] = useState<string>('')
+  const [showLocalAdvanced, setShowLocalAdvanced] = useState(false)
+  const [isTestingLocal, setIsTestingLocal] = useState(false)
+  const [localFeedback, setLocalFeedback] = useState<{
+    type: 'success' | 'error'
+    text: string
+  } | null>(null)
+
+  // Endpoint drawer & probe state
+  const [expandedEndpointIds, setExpandedEndpointIds] = useState<Record<string, boolean>>({})
+  const [endpointModelSearch, setEndpointModelSearch] = useState<Record<string, string>>({})
+  const [refreshingEndpointId, setRefreshingEndpointId] = useState<string | null>(null)
+  const [probingEndpointId, setProbingEndpointId] = useState<string | null>(null)
+  const [probeSummary, setProbeSummary] = useState<Record<string, string>>({})
+
+  // Memory & RAG form state
+  const [newMemoryText, setNewMemoryText] = useState('')
+  const [newMemoryCategory, setNewMemoryCategory] = useState<MemoryCategory>('fact')
+  const [memorySearch, setMemorySearch] = useState('')
+  const [tidyFeedback, setTidyFeedback] = useState<string | null>(null)
+  const [ragDocTitle, setRagDocTitle] = useState('')
+  const [ragDocContent, setRagDocContent] = useState('')
+  const [ragFeedback, setRagFeedback] = useState<string | null>(null)
+  const [confirmClearMemories, setConfirmClearMemories] = useState(false)
+  const [confirmClearRag, setConfirmClearRag] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const selectedPreset = useMemo(
+    () => getCloudPresetById(selectedPresetId),
+    [selectedPresetId],
+  )
 
   useEffect(() => {
     if (!showSettings) return
+    syncWithBackend().catch(() => {})
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !confirmClearMemories && !confirmClearRag) {
+        setShowSettings(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSettings, confirmClearMemories, confirmClearRag])
 
-    setDraftKeys({
-      google: store.googleKey,
-      openrouter: store.openrouterKey,
-      openai: store.openaiKey,
-      anthropic: store.anthropicKey,
-      xai: store.xaiKey,
-      groq: store.groqKey
+  const handleSelectPreset = (presetId: string) => {
+    setSelectedPresetId(presetId)
+    setApiFeedback(null)
+    if (presetId === 'auto') {
+      setApiBaseUrl('')
+      setApiCustomLabel('')
+      return
+    }
+    const preset = getCloudPresetById(presetId)
+    if (!preset) return
+    setApiBaseUrl(preset.baseUrl)
+    setApiCustomLabel(preset.id === 'custom-api' ? '' : preset.name)
+  }
+
+  const handleApiKeyInputChange = (rawVal: string) => {
+    setApiKeyInput(rawVal)
+    setApiFeedback(null)
+    const detected = detectPresetFromApiKey(rawVal)
+    if (detected) {
+      setSelectedPresetId(detected.id)
+      setApiBaseUrl(detected.baseUrl)
+      setApiCustomLabel(detected.name)
+    } else if (!rawVal.trim() && selectedPresetId !== 'custom-api') {
+      setSelectedPresetId('auto')
+    }
+  }
+
+  const alignActiveTabModel = (preferredModelId: string) => {
+    if (!preferredModelId) return
+    const chatState = useChatStore.getState()
+    const activeSession = chatState.sessions.find((s) => s.id === chatState.activeSessionId)
+    const activeTab = activeSession?.tabs.find((t) => t.id === activeSession.activeTabId)
+    if (activeSession && activeTab) {
+      chatState.updateTab(activeSession.id, activeTab.id, {
+        model: preferredModelId.replace(/^custom:/, ''),
+      })
+    }
+  }
+
+  const probeEndpoint = async (params: {
+    presetId: string
+    baseUrl: string
+    apiKey: string
+    isLocal?: boolean
+  }): Promise<{
+    ok: boolean
+    models: ModelInfo[]
+    latencyMs?: number
+    error?: string
+    presetId?: string
+    provider?: string
+    providerName?: string
+    baseUrl?: string
+  }> => {
+    const preset = getCloudPresetById(params.presetId) ?? detectPresetFromUrl(params.baseUrl)
+    const res = await fetch('/api/models/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: preset?.providerKey ?? 'auto',
+        presetId: params.presetId,
+        apiKey: params.apiKey,
+        baseUrl: params.baseUrl,
+        isLocal: params.isLocal,
+      }),
     })
+    return res.json()
+  }
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setShowSettings(false)
+  const handleProbeEndpointModels = async (ep: ConfiguredEndpoint, alignOnFinish = false) => {
+    const hiddenSet = new Set(Array.isArray(ep.hiddenModels) ? ep.hiddenModels : [])
+    const candidates = (Array.isArray(ep.models) ? ep.models : [])
+      .filter((m) => m && !hiddenSet.has(m.id))
+      .slice(0, 15)
+      .map((m) => m.id)
+
+    if (candidates.length === 0) {
+      setProbeSummary((prev) => ({ ...prev, [ep.id]: 'No visible models to test.' }))
+      return
     }
 
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [
-    showSettings, 
-    setShowSettings,
-    store.googleKey, 
-    store.openrouterKey, 
-    store.openaiKey, 
-    store.anthropicKey, 
-    store.xaiKey, 
-    store.groqKey
-  ])
+    setProbingEndpointId(ep.id)
+    setProbeSummary((prev) => ({ ...prev, [ep.id]: `Testing ${candidates.length} models...` }))
+    try {
+      const preset = getCloudPresetById(ep.presetId) ?? detectPresetFromUrl(ep.baseUrl)
+      const res = await fetch('/api/models/probe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: preset?.providerKey ?? 'custom',
+          protocol: ep.protocol,
+          apiKey: ep.apiKey,
+          baseUrl: ep.baseUrl,
+          modelIds: candidates,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok || !data?.ok) {
+        setProbeSummary((prev) => ({ ...prev, [ep.id]: data?.error || 'Probe failed.' }))
+        return
+      }
+      const hideIds: string[] = Array.isArray(data.hideIds) ? data.hideIds : []
+      for (const hid of hideIds) {
+        hideEndpointModel(ep.id, hid)
+      }
+      const accessibleIds: string[] = Array.isArray(data.accessibleIds) ? data.accessibleIds : []
+      setEndpointVerifiedModels(ep.id, accessibleIds)
+      if (alignOnFinish && accessibleIds.length > 0) {
+        alignActiveTabModel(accessibleIds[0])
+      }
+      const okCount = accessibleIds.length
+      const inconclusive = Math.max(0, (data.testedCount ?? candidates.length) - okCount - hideIds.length)
+      const parts = [`${okCount} working`]
+      if (hideIds.length > 0) parts.push(`${hideIds.length} hidden`)
+      if (inconclusive > 0) parts.push(`${inconclusive} skipped`)
+      setProbeSummary((prev) => ({ ...prev, [ep.id]: parts.join(' · ') }))
+    } catch (err) {
+      setProbeSummary((prev) => ({
+        ...prev,
+        [ep.id]: err instanceof Error ? err.message : 'Probe failed.',
+      }))
+    } finally {
+      setProbingEndpointId(null)
+    }
+  }
 
-  const providers = useMemo(() => [
-    { id: 'openai' as Provider, label: 'OpenAI', sublabel: 'GPT-4o, o1, o3-mini', url: 'https://platform.openai.com/api-keys', placeholder: 'sk-proj-...' },
-    { id: 'anthropic' as Provider, label: 'Anthropic', sublabel: 'Claude 3.7 Sonnet', url: 'https://console.anthropic.com/settings/keys', placeholder: 'sk-ant-...' },
-    { id: 'google' as Provider, label: 'Google AI', sublabel: 'Gemini 1.5/2.5', url: 'https://aistudio.google.com/app/apikey', placeholder: 'AIzaSy...' },
-    { id: 'xai' as Provider, label: 'xAI', sublabel: 'Grok 2', url: 'https://console.x.ai/', placeholder: 'xai-...' },
-    { id: 'groq' as Provider, label: 'Groq', sublabel: 'Fast Llama/Mixtral', url: 'https://console.groq.com/keys', placeholder: 'gsk_...' },
-    { id: 'openrouter' as Provider, label: 'OpenRouter', sublabel: 'Multi-model gateway', url: 'https://openrouter.ai/keys', placeholder: 'sk-or-v1-...' },
-  ], [])
+  const handleAddCloudApiEndpoint = async () => {
+    const trimmedKey = apiKeyInput.trim()
+    if (!trimmedKey) {
+      setApiFeedback({ type: 'error', text: 'Enter an API key.' })
+      return
+    }
 
-  const activeProviderData = useMemo(() => providers.find(p => p.id === provider)!, [providers, provider])
-  
-  const keyMap = useMemo(() => ({
-    google: { get: store.googleKey, set: store.setGoogleKey, clear: store.clearGoogleKey },
-    openrouter: { get: store.openrouterKey, set: store.setOpenRouterKey, clear: store.clearOpenRouterKey },
-    openai: { get: store.openaiKey, set: store.setOpenAIKey, clear: store.clearOpenAIKey },
-    anthropic: { get: store.anthropicKey, set: store.setAnthropicKey, clear: store.clearAnthropicKey },
-    xai: { get: store.xaiKey, set: store.setXaiKey, clear: store.clearXaiKey },
-    groq: { get: store.groqKey, set: store.setGroqKey, clear: store.clearGroqKey },
-  }), [store])
+    const keyDetected = detectPresetFromApiKey(trimmedKey)
+    const activePreset = keyDetected ?? selectedPreset
+    const isCustomMode = selectedPresetId === 'custom-api'
+    const trimmedUrl = isCustomMode ? apiBaseUrl.trim() : activePreset?.baseUrl || ''
 
-  const isConnected = keyMap[provider].get.trim().length > 0
-  const hasChanges = draftKeys[provider] !== keyMap[provider].get
+    if (isCustomMode && !trimmedUrl) {
+      setApiFeedback({ type: 'error', text: 'Enter a Base URL for your custom endpoint.' })
+      return
+    }
+
+    setIsAddingApi(true)
+    setApiFeedback({ type: 'info', text: 'Connecting...' })
+
+    try {
+      const result = await probeEndpoint({
+        presetId: activePreset?.id ?? (isCustomMode ? 'custom-api' : 'auto'),
+        baseUrl: trimmedUrl,
+        apiKey: trimmedKey,
+      })
+
+      if (!result.ok || !Array.isArray(result.models) || result.models.length === 0) {
+        setApiFeedback({
+          type: 'error',
+          text: result.error || 'Could not verify key. Select a provider manually and try again.',
+        })
+        return
+      }
+
+      const resolvedPreset =
+        getCloudPresetById(result.presetId || activePreset?.id) ?? CLOUD_PROVIDER_PRESETS[0]
+      const resolvedUrl = result.baseUrl || trimmedUrl || resolvedPreset.baseUrl
+      let epName = result.providerName || resolvedPreset.name
+
+      if (resolvedPreset.id === 'custom-api' || isCustomMode) {
+        try {
+          epName =
+            apiCustomLabel.trim() ||
+            detectPresetFromUrl(resolvedUrl)?.name ||
+            new URL(resolvedUrl).hostname
+        } catch {
+          epName = apiCustomLabel.trim() || 'Custom API'
+        }
+      }
+
+      const savedEp = upsertEndpoint({
+        name: epName,
+        presetId: resolvedPreset.id,
+        kind: 'api',
+        protocol: resolvedPreset.protocol,
+        baseUrl: resolvedUrl,
+        apiKey: trimmedKey,
+        enabled: true,
+        online: true,
+        latencyMs: result.latencyMs,
+        error: undefined,
+        lastCheckedAt: new Date().toISOString(),
+        models: result.models,
+        hiddenModels: [],
+      })
+
+      store.setProvider(resolvedPreset.providerKey)
+      setDiscoveredModels(resolvedPreset.providerKey, result.models)
+      setVerifyStatus(resolvedPreset.providerKey, {
+        verified: true,
+        latencyMs: result.latencyMs,
+        modelCount: result.models.length,
+        checkedAt: new Date().toISOString(),
+      })
+
+      if (result.models[0]?.id) {
+        alignActiveTabModel(result.models[0].id)
+      }
+
+      setExpandedEndpointIds((prev) => ({ ...prev, [savedEp.id]: true }))
+      setApiKeyInput('')
+      setSelectedPresetId('auto')
+      setApiBaseUrl('')
+      setApiFeedback({
+        type: 'success',
+        text: `Connected ${savedEp.name} — verifying accessible models...`,
+      })
+
+      handleProbeEndpointModels(savedEp, true).catch(() => {})
+    } catch (err) {
+      setApiFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to connect key.',
+      })
+    } finally {
+      setIsAddingApi(false)
+    }
+  }
+
+  const handleAddLocalEndpoint = async () => {
+    const trimmedUrl = localUrl.trim()
+    if (!trimmedUrl) {
+      setLocalFeedback({ type: 'error', text: 'Enter a server URL.' })
+      return
+    }
+
+    setIsTestingLocal(true)
+    setLocalFeedback(null)
+
+    try {
+      const result = await probeEndpoint({
+        presetId: 'local',
+        baseUrl: trimmedUrl,
+        apiKey: localApiKey.trim(),
+        isLocal: true,
+      })
+
+      const fetchedModels = Array.isArray(result.models) ? result.models : []
+      if (!result.ok || fetchedModels.length === 0) {
+        setLocalFeedback({
+          type: 'error',
+          text: result.error || 'Could not reach server or no models installed.',
+        })
+        return
+      }
+
+      const saved = upsertEndpoint({
+        name: localName.trim() || 'Local Server',
+        presetId: 'local',
+        kind: 'local',
+        protocol: 'openai-compat',
+        baseUrl: trimmedUrl,
+        apiKey: localApiKey.trim(),
+        enabled: true,
+        online: true,
+        latencyMs: result.latencyMs,
+        error: undefined,
+        lastCheckedAt: new Date().toISOString(),
+        models: fetchedModels,
+        hiddenModels: [],
+      })
+
+      if (fetchedModels[0]?.id) {
+        alignActiveTabModel(fetchedModels[0].id)
+      }
+
+      setExpandedEndpointIds((prev) => ({ ...prev, [saved.id]: true }))
+      setLocalFeedback({
+        type: 'success',
+        text: `Connected ${saved.name} — ${fetchedModels.length} model${fetchedModels.length === 1 ? '' : 's'} loaded.`,
+      })
+    } finally {
+      setIsTestingLocal(false)
+    }
+  }
+
+  const handleRefreshEndpoint = async (ep: ConfiguredEndpoint) => {
+    setRefreshingEndpointId(ep.id)
+    try {
+      const result = await probeEndpoint({
+        presetId: ep.presetId,
+        baseUrl: ep.baseUrl,
+        apiKey: ep.apiKey,
+        isLocal: ep.kind === 'local',
+      })
+      updateEndpointStatus(ep.id, {
+        online: result.ok,
+        latencyMs: result.latencyMs,
+        error: result.ok ? undefined : result.error,
+        lastCheckedAt: new Date().toISOString(),
+        ...(result.ok && Array.isArray(result.models) && result.models.length > 0
+          ? { models: result.models }
+          : {}),
+      })
+      if (result.ok && Array.isArray(result.models) && result.models[0]?.id) {
+        alignActiveTabModel(result.models[0].id)
+      }
+    } finally {
+      setRefreshingEndpointId(null)
+    }
+  }
+
+  const handleFileUploadForRag = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const MAX_RAG_FILE_BYTES = 2 * 1024 * 1024
+    try {
+      if (file.size > MAX_RAG_FILE_BYTES) {
+        setRagFeedback(`File too large (${(file.size / 1024 / 1024).toFixed(1)} MB). Max is 2 MB.`)
+        return
+      }
+      const text = await file.text()
+      if (!text.trim()) {
+        setRagFeedback('File is empty.')
+        return
+      }
+      if (text.slice(0, 4096).includes('\u0000')) {
+        setRagFeedback('Binary files are not supported. Upload text or markdown.')
+        return
+      }
+      const doc = addRagDocument(file.name, text, file.name.split('.').pop() || 'text')
+      if (doc) {
+        setRagFeedback(`Indexed "${doc.title}" (${doc.chunkCount} chunks).`)
+      }
+    } catch {
+      setRagFeedback('Could not read file.')
+    } finally {
+      e.target.value = ''
+    }
+  }
+
+  const handleAddRagDocManual = () => {
+    if (!ragDocContent.trim()) return
+    const title = ragDocTitle.trim() || `Note (${new Date().toLocaleDateString()})`
+    const doc = addRagDocument(title, ragDocContent, 'note')
+    if (doc) {
+      setRagDocTitle('')
+      setRagDocContent('')
+      setRagFeedback(`Indexed "${doc.title}" (${doc.chunkCount} chunk${doc.chunkCount === 1 ? '' : 's'}).`)
+    }
+  }
+
+  const handleTidyMemories = async () => {
+    const res = await tidyMemories()
+    setTidyFeedback(
+      res.removed > 0
+        ? `Removed ${res.removed} duplicate${res.removed === 1 ? '' : 's'}.`
+        : 'Already clean.',
+    )
+    setTimeout(() => setTidyFeedback(null), 3000)
+  }
+
+  const cloudEndpoints = useMemo(
+    () => endpoints.filter((ep) => ep && ep.kind === 'api'),
+    [endpoints],
+  )
+  const localEndpoints = useMemo(
+    () => endpoints.filter((ep) => ep && ep.kind === 'local'),
+    [endpoints],
+  )
+  const filteredMemories = useMemo(() => {
+    const q = memorySearch.trim().toLowerCase()
+    if (!q) return memories
+    return memories.filter(
+      (m) => m.text.toLowerCase().includes(q) || m.category.toLowerCase().includes(q),
+    )
+  }, [memories, memorySearch])
 
   if (!showSettings) return null
 
+  const navItems: Array<{ id: SettingsSection; label: string; Icon: typeof Key; count: number }> = [
+    { id: 'keys', label: 'API Keys', Icon: Key, count: cloudEndpoints.length },
+    { id: 'local', label: 'Local Models', Icon: Server, count: localEndpoints.length },
+    { id: 'memory', label: 'Memory & Context', Icon: Brain, count: memories.length + ragDocuments.length },
+    { id: 'appearance', label: 'Appearance', Icon: Palette, count: 0 },
+    { id: 'data', label: 'Data', Icon: Database, count: 0 },
+  ]
+
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background animate-in fade-in duration-200">
-      <header className="flex h-14 items-center justify-between border-b border-border/50 px-4 sm:px-6">
-        <div className="flex items-center gap-3">
-          <Button variant="secondary" size="icon" onClick={() => setShowSettings(false)} className="h-8 w-8">
-            <span className="material-symbols-outlined text-xl">arrow_back</span>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-6 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={() => setShowSettings(false)}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings"
+    >
+      <div
+        className="flex w-full max-w-4xl h-[620px] max-h-[85vh] flex-col overflow-hidden rounded-2xl border border-border/70 bg-background shadow-2xl animate-in zoom-in-95 duration-150"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="flex h-12 items-center justify-between border-b border-border/50 px-5 shrink-0">
+          <h1 className="text-sm font-semibold tracking-wide text-foreground">Settings</h1>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setShowSettings(false)}
+            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+            aria-label="Close settings"
+            title="Close (Esc)"
+          >
+            <X className="h-4 w-4" strokeWidth={1.7} />
           </Button>
-          <h1 className="text-lg font-medium tracking-wide">Settings</h1>
-        </div>
-      </header>
+        </header>
 
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6 md:flex-row md:p-12">
-          
-          {/* Left: Navigation Menu */}
-          <div className="w-full md:w-64 flex-shrink-0">
-            <h2 className="mb-4 text-sm font-semibold tracking-wider text-muted-foreground uppercase">AI Providers</h2>
-            <div className="flex flex-col space-y-1">
-              {providers.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => setProvider(p.id)}
-                  className={cn(
-                    'flex items-center justify-between rounded-md px-3 py-2 text-sm font-medium transition-all duration-200',
-                    provider === p.id
-                      ? 'bg-primary/10 text-primary'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                  )}
-                >
-                  <span>{p.label}</span>
-                  {keyMap[p.id].get.trim().length > 0 && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]" />
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Right: Content Area */}
-          <div className="flex-1 min-w-0 max-w-3xl space-y-6">
-            
-            {/* Header Section */}
-            <div className="space-y-0.5">
-              <h2 className="text-xl font-semibold tracking-tight">{activeProviderData.label} Configuration</h2>
-              <p className="text-sm text-muted-foreground">{activeProviderData.sublabel}</p>
-            </div>
-
-            <div className="h-px w-full bg-border/50" />
-
-            {/* API Key Form */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <label className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-                  API Key
-                </label>
-                {isConnected ? (
-                   <span className="text-[11px] font-medium text-green-500 uppercase tracking-wider">CONNECTED</span>
-                ) : (
-                   <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">NOT CONNECTED</span>
+        <div className="flex flex-1 min-h-0 flex-col md:flex-row">
+          {/* Left Navigation */}
+          <nav className="flex md:flex-col gap-1 border-b md:border-b-0 md:border-r border-border/40 p-2.5 md:w-48 shrink-0 overflow-x-auto md:overflow-visible">
+            {navItems.map(({ id, label, Icon, count }) => (
+              <button
+                key={id}
+                onClick={() => setActiveSection(id)}
+                className={cn(
+                  'flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap',
+                  activeSection === id
+                    ? 'bg-secondary text-foreground'
+                    : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                 )}
-              </div>
-              
-              <div className="relative">
-                <Input
-                  type={showKey ? 'text' : 'password'}
-                  placeholder={`e.g. ${activeProviderData.placeholder}`}
-                  value={draftKeys[provider]}
-                  onChange={(event) => setDraftKeys(prev => ({ ...prev, [provider]: event.target.value }))}
-                  className="h-9 font-mono bg-background/50 pr-10 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowKey(!showKey)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                  title={showKey ? "Hide key" : "Show key"}
-                >
-                  <span className="material-symbols-outlined text-[18px]">
-                    {showKey ? 'visibility_off' : 'visibility'}
+              >
+                <span className="flex items-center gap-2">
+                  <Icon className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  {label}
+                </span>
+                {count > 0 && (
+                  <span className="text-[10px] font-mono text-muted-foreground">
+                    {count}
                   </span>
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <Button 
-                  size="sm"
-                  onClick={() => keyMap[provider].set(draftKeys[provider])} 
-                  disabled={!draftKeys[provider].trim() || !hasChanges}
-                  className="h-8 min-w-20 text-xs"
-                >
-                  Save
-                </Button>
-                {isConnected && (
-                  <Button 
-                    size="sm"
-                    variant="outline" 
-                    onClick={() => {
-                      keyMap[provider].clear()
-                      setDraftKeys(prev => ({ ...prev, [provider]: '' }))
-                    }}
-                    className="h-8 text-xs"
-                  >
-                    Clear
-                  </Button>
                 )}
-                <div className="flex-1" />
-                <a
-                  href={activeProviderData.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[13px] font-medium text-muted-foreground hover:text-primary transition-colors hover:underline underline-offset-4"
-                >
-                  Get API key ↗
-                </a>
-              </div>
-            </div>
+              </button>
+            ))}
+          </nav>
 
-            <div className="h-px w-full bg-border/50" />
-
-            {/* Included Models */}
-            <div className="space-y-3">
-              <h3 className="text-sm font-medium">Available Models</h3>
-              <div className="flex flex-wrap gap-1.5">
-                {getModelsForProvider(provider).map((model) => (
-                  <div 
-                    key={model.id} 
-                    className="inline-flex items-center rounded border border-border/50 bg-muted/30 px-2 py-0.5 text-[11px] font-medium text-foreground/80 transition-colors"
-                  >
-                    {model.label}
+          {/* Content Area */}
+          <div className="flex-1 min-w-0 overflow-y-auto scrollbar-thin p-5 space-y-5">
+            {activeSection === 'keys' && (
+              <>
+                <div className="space-y-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-foreground">API Keys</h2>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Connect cloud providers. Only working models appear in the picker.
+                    </p>
                   </div>
-                ))}
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      value={selectedPresetId}
+                      onChange={(e) => handleSelectPreset(e.target.value)}
+                      aria-label="Provider"
+                      className="h-9 sm:w-44 rounded-lg border border-border/60 bg-card/50 px-2.5 text-xs font-medium text-foreground outline-none focus:ring-1 focus:ring-ring/40 shrink-0"
+                    >
+                      <option value="auto">Auto-Detect Provider</option>
+                      {CLOUD_PROVIDER_PRESETS.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="relative flex-1">
+                      <Input
+                        type={showKey ? 'text' : 'password'}
+                        placeholder="Paste API key..."
+                        value={apiKeyInput}
+                        onChange={(e) => handleApiKeyInputChange(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && apiKeyInput.trim()) {
+                            e.preventDefault()
+                            handleAddCloudApiEndpoint()
+                          }
+                        }}
+                        className="h-9 font-mono text-xs bg-card/50 pr-9"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowKey(!showKey)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                        title={showKey ? 'Hide key' : 'Show key'}
+                      >
+                        {showKey ? (
+                          <EyeOff className="h-3.5 w-3.5" strokeWidth={1.7} />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" strokeWidth={1.7} />
+                        )}
+                      </button>
+                    </div>
+
+                    <Button
+                      onClick={handleAddCloudApiEndpoint}
+                      disabled={isAddingApi || !apiKeyInput.trim()}
+                      className="h-9 px-4 text-xs font-medium shrink-0"
+                    >
+                      {isAddingApi ? 'Connecting...' : 'Connect'}
+                    </Button>
+                  </div>
+
+                  {selectedPreset?.docsUrl && (
+                    <a
+                      href={selectedPreset.docsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block text-[11px] text-muted-foreground hover:text-foreground hover:underline underline-offset-2"
+                    >
+                      Get {selectedPreset.name} API key ↗
+                    </a>
+                  )}
+
+                  {selectedPresetId === 'custom-api' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
+                      <Input
+                        type="text"
+                        value={apiCustomLabel}
+                        onChange={(e) => setApiCustomLabel(e.target.value)}
+                        placeholder="Label (e.g. Gateway)"
+                        className="sm:col-span-4 h-8 text-xs bg-card/50"
+                      />
+                      <Input
+                        type="text"
+                        value={apiBaseUrl}
+                        onChange={(e) => setApiBaseUrl(e.target.value)}
+                        placeholder="https://api.example.com/v1"
+                        className="sm:col-span-8 h-8 font-mono text-xs bg-card/50"
+                      />
+                    </div>
+                  )}
+
+                  {apiFeedback && (
+                    <p
+                      className={cn(
+                        'text-xs',
+                        apiFeedback.type === 'success' && 'text-emerald-500',
+                        apiFeedback.type === 'error' && 'text-destructive',
+                        apiFeedback.type === 'info' && 'text-muted-foreground',
+                      )}
+                    >
+                      {apiFeedback.text}
+                    </p>
+                  )}
+                </div>
+
+                <div className="border-t border-border/40 pt-4 space-y-2.5">
+                  <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                    Connected ({cloudEndpoints.length})
+                  </h3>
+
+                  {cloudEndpoints.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-border/50 p-6 text-center text-xs text-muted-foreground">
+                      No API keys connected yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {cloudEndpoints.map((ep) => (
+                        <EndpointRowCard
+                          key={ep.id}
+                          endpoint={ep}
+                          expanded={Boolean(expandedEndpointIds[ep.id])}
+                          onToggleExpand={() =>
+                            setExpandedEndpointIds((prev) => ({ ...prev, [ep.id]: !prev[ep.id] }))
+                          }
+                          searchQuery={endpointModelSearch[ep.id] || ''}
+                          onSearchChange={(q) =>
+                            setEndpointModelSearch((prev) => ({ ...prev, [ep.id]: q }))
+                          }
+                          isRefreshing={refreshingEndpointId === ep.id}
+                          isProbing={probingEndpointId === ep.id}
+                          probeSummary={probeSummary[ep.id]}
+                          onRefresh={() => handleRefreshEndpoint(ep)}
+                          onProbeAccess={() => handleProbeEndpointModels(ep)}
+                          onToggleEnabled={() => toggleEndpointEnabled(ep.id)}
+                          onDelete={() => removeEndpoint(ep.id)}
+                          onToggleModelHidden={(modelId) => toggleEndpointModelHidden(ep.id, modelId)}
+                          onSetAllModelsHidden={(hideAll) => setAllEndpointModelsHidden(ep.id, hideAll)}
+                          favoriteModels={favoriteModels}
+                          onToggleFavorite={toggleFavoriteModel}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {activeSection === 'local' && (
+              <>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-foreground">Local Models</h2>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Connect Ollama, LM Studio, or any local OpenAI-compatible server.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {[
+                        { label: 'Ollama', url: 'http://localhost:11434/v1' },
+                        { label: 'LM Studio', url: 'http://localhost:1234/v1' },
+                        { label: 'vLLM', url: 'http://localhost:8000/v1' },
+                      ].map((preset) => (
+                        <Button
+                          key={preset.label}
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setLocalName(preset.label)
+                            setLocalUrl(preset.url)
+                          }}
+                          className="h-6 px-2 text-[11px]"
+                        >
+                          {preset.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <Input
+                      type="text"
+                      value={localName}
+                      onChange={(e) => setLocalName(e.target.value)}
+                      placeholder="Label"
+                      className="sm:w-36 h-9 text-xs bg-card/50"
+                    />
+                    <Input
+                      type="text"
+                      value={localUrl}
+                      onChange={(e) => setLocalUrl(e.target.value)}
+                      placeholder="http://localhost:11434/v1"
+                      className="flex-1 h-9 font-mono text-xs bg-card/50"
+                    />
+                    <Button
+                      onClick={handleAddLocalEndpoint}
+                      disabled={isTestingLocal}
+                      className="h-9 px-4 text-xs font-medium shrink-0"
+                    >
+                      {isTestingLocal ? 'Connecting...' : 'Connect'}
+                    </Button>
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowLocalAdvanced((v) => !v)}
+                      className="text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
+                    >
+                      {showLocalAdvanced ? (
+                        <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      )}
+                      Advanced
+                    </button>
+                    {showLocalAdvanced && (
+                      <div className="mt-2">
+                        <Input
+                          type="password"
+                          value={localApiKey}
+                          onChange={(e) => setLocalApiKey(e.target.value)}
+                          placeholder="Optional Bearer token..."
+                          className="h-8 font-mono text-xs bg-card/50 max-w-sm"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {localFeedback && (
+                    <p
+                      className={cn(
+                        'text-xs',
+                        localFeedback.type === 'success' ? 'text-emerald-500' : 'text-destructive',
+                      )}
+                    >
+                      {localFeedback.text}
+                    </p>
+                  )}
+                </div>
+
+                <div className="border-t border-border/40 pt-4 space-y-2.5">
+                  <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                    Connected ({localEndpoints.length})
+                  </h3>
+
+                  {localEndpoints.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-border/50 p-6 text-center text-xs text-muted-foreground">
+                      No local servers connected yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {localEndpoints.map((ep) => (
+                        <EndpointRowCard
+                          key={ep.id}
+                          endpoint={ep}
+                          expanded={Boolean(expandedEndpointIds[ep.id])}
+                          onToggleExpand={() =>
+                            setExpandedEndpointIds((prev) => ({ ...prev, [ep.id]: !prev[ep.id] }))
+                          }
+                          searchQuery={endpointModelSearch[ep.id] || ''}
+                          onSearchChange={(q) =>
+                            setEndpointModelSearch((prev) => ({ ...prev, [ep.id]: q }))
+                          }
+                          isRefreshing={refreshingEndpointId === ep.id}
+                          onRefresh={() => handleRefreshEndpoint(ep)}
+                          onToggleEnabled={() => toggleEndpointEnabled(ep.id)}
+                          onDelete={() => removeEndpoint(ep.id)}
+                          onToggleModelHidden={(modelId) => toggleEndpointModelHidden(ep.id, modelId)}
+                          onSetAllModelsHidden={(hideAll) => setAllEndpointModelsHidden(ep.id, hideAll)}
+                          favoriteModels={favoriteModels}
+                          onToggleFavorite={toggleFavoriteModel}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {activeSection === 'memory' && (
+              <>
+                <div className="divide-y divide-border/40 rounded-xl border border-border/50 bg-card/40 px-4">
+                  <ToggleRow
+                    title="Memory"
+                    description="Remember durable facts across chats."
+                    checked={memoryEnabled}
+                    onToggle={() => setMemoryEnabled(!memoryEnabled)}
+                  />
+                  <ToggleRow
+                    title="Knowledge Base"
+                    description="Ground answers in indexed documents."
+                    checked={ragEnabled}
+                    onToggle={() => setRagEnabled(!ragEnabled)}
+                  />
+                  <div>
+                    <ToggleRow
+                      title="Auto-Compact"
+                      description={`Compact older turns at ${contextThresholdPercent}% context.`}
+                      checked={contextCompactionEnabled}
+                      onToggle={() => setContextCompactionEnabled(!contextCompactionEnabled)}
+                    />
+                    {contextCompactionEnabled && (
+                      <div className="flex items-center gap-3 pb-3">
+                        <input
+                          type="range"
+                          min={50}
+                          max={95}
+                          step={5}
+                          value={contextThresholdPercent}
+                          onChange={(e) => setContextThresholdPercent(Number(e.target.value))}
+                          className="flex-1 accent-foreground"
+                        />
+                        <span className="text-[11px] font-mono text-muted-foreground w-9 text-right">
+                          {contextThresholdPercent}%
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Memories */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      Memories ({memories.length})
+                    </h3>
+                    {memories.length > 0 && (
+                      <div className="flex items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={handleTidyMemories}
+                          className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                        >
+                          Deduplicate
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmClearMemories(true)}
+                          className="h-6 px-2 text-[11px] text-destructive hover:text-destructive"
+                        >
+                          Clear
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {tidyFeedback && <p className="text-[11px] text-emerald-500">{tidyFeedback}</p>}
+
+                  <div className="flex gap-2">
+                    <select
+                      value={newMemoryCategory}
+                      onChange={(e) => setNewMemoryCategory(e.target.value as MemoryCategory)}
+                      className="h-8 rounded-lg border border-border/60 bg-card/50 px-2 text-xs text-foreground"
+                    >
+                      <option value="fact">Fact</option>
+                      <option value="preference">Preference</option>
+                      <option value="identity">Identity</option>
+                      <option value="task">Task</option>
+                    </select>
+                    <Input
+                      value={newMemoryText}
+                      onChange={(e) => setNewMemoryText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && newMemoryText.trim()) {
+                          e.preventDefault()
+                          addMemory(newMemoryText.trim(), newMemoryCategory, 'manual')
+                          setNewMemoryText('')
+                        }
+                      }}
+                      placeholder="Add memory..."
+                      className="h-8 flex-1 text-xs bg-card/50"
+                    />
+                    <Button
+                      size="sm"
+                      disabled={!newMemoryText.trim()}
+                      onClick={() => {
+                        addMemory(newMemoryText.trim(), newMemoryCategory, 'manual')
+                        setNewMemoryText('')
+                      }}
+                      className="h-8 px-3 text-xs"
+                    >
+                      Add
+                    </Button>
+                  </div>
+
+                  {memories.length > 4 && (
+                    <Input
+                      value={memorySearch}
+                      onChange={(e) => setMemorySearch(e.target.value)}
+                      placeholder="Filter memories..."
+                      className="h-7 text-xs bg-card/30"
+                    />
+                  )}
+
+                  {filteredMemories.length > 0 && (
+                    <div className="max-h-40 overflow-y-auto scrollbar-thin space-y-1.5 pr-1">
+                      {filteredMemories.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-border/40 bg-card/40 px-3 py-1.5 text-xs"
+                        >
+                          <div className="min-w-0 flex-1 flex items-center gap-2">
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground shrink-0">
+                              {item.category}
+                            </span>
+                            <span className="text-foreground truncate">{item.text}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeMemory(item.id)}
+                            className="text-muted-foreground hover:text-destructive p-0.5 shrink-0"
+                            title="Delete memory"
+                          >
+                            <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Knowledge Base */}
+                <div className="border-t border-border/40 pt-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      Knowledge Base ({ragDocuments.length})
+                    </h3>
+                    <div className="flex items-center gap-1">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".txt,.md,.json,.csv,.py,.ts,.tsx,.js,.html,.yaml,.yml,.log"
+                        onChange={handleFileUploadForRag}
+                        className="hidden"
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="h-6 text-[11px] gap-1 px-2"
+                      >
+                        <Upload className="h-3 w-3" strokeWidth={1.7} />
+                        Upload
+                      </Button>
+                      {ragDocuments.length > 0 && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmClearRag(true)}
+                          className="h-6 px-2 text-[11px] text-destructive hover:text-destructive"
+                        >
+                          Clear
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Input
+                      value={ragDocTitle}
+                      onChange={(e) => setRagDocTitle(e.target.value)}
+                      placeholder="Document title..."
+                      className="h-8 text-xs bg-card/50"
+                    />
+                    <div className="flex gap-2">
+                      <textarea
+                        value={ragDocContent}
+                        onChange={(e) => setRagDocContent(e.target.value)}
+                        placeholder="Paste notes to index..."
+                        rows={2}
+                        className="flex-1 rounded-lg border border-border/60 bg-card/50 p-2 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring/40 resize-none"
+                      />
+                      <Button
+                        size="sm"
+                        disabled={!ragDocContent.trim()}
+                        onClick={handleAddRagDocManual}
+                        className="h-auto px-3 text-xs"
+                      >
+                        Index
+                      </Button>
+                    </div>
+                  </div>
+
+                  {ragFeedback && <p className="text-[11px] text-muted-foreground">{ragFeedback}</p>}
+
+                  {ragDocuments.length > 0 && (
+                    <div className="max-h-36 overflow-y-auto scrollbar-thin space-y-1.5 pr-1">
+                      {ragDocuments.map((doc) => (
+                        <div
+                          key={doc.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-border/40 bg-card/40 px-3 py-1.5 text-xs"
+                        >
+                          <div className="min-w-0 flex-1 flex items-center gap-2">
+                            <span className="font-medium text-foreground truncate">{doc.title}</span>
+                            <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                              {doc.chunkCount} chunks
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeRagDocument(doc.id)}
+                            className="text-muted-foreground hover:text-destructive p-0.5 shrink-0"
+                            title="Remove document"
+                          >
+                            <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {activeSection === 'appearance' && (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-foreground">Appearance</h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Choose how Holocron looks on your device.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-border/50 bg-card/40 p-4 space-y-3">
+                  <div className="text-sm font-medium text-foreground">Theme</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'system', label: 'System', Icon: Contrast },
+                      { id: 'light', label: 'Light', Icon: Sun },
+                      { id: 'dark', label: 'Dark', Icon: Moon },
+                    ].map(({ id, label, Icon }) => {
+                      const active = (theme ?? 'system') === id
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setTheme(id)}
+                          className={cn(
+                            'flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors',
+                            active
+                              ? 'border-foreground bg-foreground text-background'
+                              : 'border-border/60 bg-background/60 text-muted-foreground hover:border-border hover:text-foreground',
+                          )}
+                        >
+                          <Icon className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          <span>{label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
               </div>
-              {provider === 'openrouter' && (
-                <p className="text-[12px] leading-snug text-muted-foreground mt-1.5">
-                  Plus thousands more. Type any valid OpenRouter model slug (e.g., <code className="rounded bg-muted px-1 py-px font-mono text-[10px]">google/gemma-2-9b-it</code>) directly into the chat model selector.
-                </p>
-              )}
-            </div>
+            )}
 
-            {/* Security Notice */}
-            <div className="rounded border border-border/40 bg-muted/20 p-3 mt-6">
-              <p className="text-[12px] leading-snug text-muted-foreground">
-                <strong className="font-medium text-foreground">Local Storage Only:</strong> Your API keys are stored securely in your browser&apos;s IndexedDB. They never leave your device except when sending direct requests to the configured AI provider.
-              </p>
-            </div>
+            {activeSection === 'data' && (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-foreground">Data</h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Your chat history is synced locally to SQLite. Export or restore a JSON backup anytime.
+                  </p>
+                </div>
 
+                <div className="rounded-xl border border-border/50 bg-card/40 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-medium text-foreground">Chat History</div>
+                      <div className="text-xs text-muted-foreground font-mono tabular-nums mt-0.5">
+                        {sessions.length} session{sessions.length === 1 ? '' : 's'} ·{' '}
+                        {sessions.reduce((acc, s) => acc + s.tabs.length, 0)} chats ·{' '}
+                        {sessions.reduce(
+                          (acc, s) => acc + s.tabs.reduce((tAcc, t) => tAcc + t.messages.length, 0),
+                          0,
+                        )}{' '}
+                        messages
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border/50 bg-background/60 px-2.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                      <span
+                        className={cn(
+                          'h-1.5 w-1.5 rounded-full',
+                          backendSynced ? 'bg-emerald-500' : 'bg-muted-foreground/40',
+                        )}
+                      />
+                      {backendSynced ? 'SQLite synced' : 'Local cache'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        exportSessionsAsJson(sessions)
+                        setDataFeedback('Exported chat backup as JSON.')
+                      }}
+                      className="h-8 gap-1.5 text-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      Export JSON
+                    </Button>
+
+                    <input
+                      ref={importFileRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0]
+                        e.target.value = ''
+                        if (!file) return
+                        try {
+                          const text = await file.text()
+                          const imported = parseImportedSessionsJson(text)
+                          const res = await fetch('/api/chats', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ sessions: imported, mode: 'merge' }),
+                          })
+                          const data = (await res.json().catch(() => null)) as {
+                            ok?: boolean
+                            sessions?: typeof sessions
+                          } | null
+                          if (res.ok && data?.ok && Array.isArray(data.sessions)) {
+                            replaceSessions(data.sessions)
+                          } else {
+                            // Offline fallback: merge into local store
+                            const existingIds = new Set(sessions.map((s) => s.id))
+                            replaceSessions([
+                              ...sessions.map((s) => {
+                                const match = imported.find((i) => i.id === s.id)
+                                return match ?? s
+                              }),
+                              ...imported.filter((i) => !existingIds.has(i.id)),
+                            ])
+                          }
+                          setDataFeedback(`Imported ${imported.length} session${imported.length === 1 ? '' : 's'}.`)
+                        } catch (err) {
+                          setDataFeedback(
+                            err instanceof Error ? err.message : 'Failed to import JSON backup.',
+                          )
+                        }
+                      }}
+                    />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => importFileRef.current?.click()}
+                      className="h-8 gap-1.5 text-xs"
+                    >
+                      <Upload className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      Import JSON
+                    </Button>
+                  </div>
+
+                  {dataFeedback && (
+                    <p className="text-[11px] text-muted-foreground">{dataFeedback}</p>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
+
+      {confirmClearMemories && (
+        <ConfirmDialog
+          title="Clear All Memories"
+          message="Delete all saved cross-chat memories? This cannot be undone."
+          confirmLabel="Clear All"
+          cancelLabel="Cancel"
+          variant="danger"
+          onConfirm={() => {
+            clearMemories()
+            setConfirmClearMemories(false)
+          }}
+          onCancel={() => setConfirmClearMemories(false)}
+        />
+      )}
+
+      {confirmClearRag && (
+        <ConfirmDialog
+          title="Clear Knowledge Base"
+          message="Delete all indexed documents? This cannot be undone."
+          confirmLabel="Clear"
+          cancelLabel="Cancel"
+          variant="danger"
+          onConfirm={() => {
+            clearRagDocuments()
+            setConfirmClearRag(false)
+          }}
+          onCancel={() => setConfirmClearRag(false)}
+        />
+      )}
     </div>
   )
 }

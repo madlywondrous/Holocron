@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { AlertTriangle, Info } from 'lucide-react'
 import { Button } from './button'
 import { cn } from '@/lib/utils'
 
@@ -41,40 +42,43 @@ export function ConfirmDialog({
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-background/80 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
         onClick={onCancel}
       />
 
       {/* Dialog */}
       <div 
-        className="relative z-10 w-full max-w-md overflow-hidden rounded-xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200"
+        className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-border/70 bg-card p-5 shadow-2xl animate-in fade-in zoom-in-95 duration-150"
         role="dialog"
         aria-modal="true"
         aria-labelledby="dialog-title"
       >
-        <div className="flex flex-col items-center text-center sm:flex-row sm:items-start sm:text-left gap-4">
+        <div className="flex flex-col items-center text-center sm:flex-row sm:items-start sm:text-left gap-3.5">
           <div className={cn(
-            "flex-shrink-0 w-12 h-12 sm:w-10 sm:h-10 rounded-full flex items-center justify-center border",
+            "flex-shrink-0 w-9 h-9 rounded-full flex items-center justify-center border",
             variant === 'danger'
               ? "bg-destructive/10 text-destructive border-destructive/20"
-              : "bg-primary/10 text-primary border-primary/20"
+              : "bg-secondary text-foreground border-border"
           )}>
-            <span className="material-symbols-outlined text-2xl">
-              {variant === 'danger' ? 'warning' : 'info'}
-            </span>
+            {variant === 'danger' ? (
+              <AlertTriangle className="h-4 w-4" strokeWidth={1.7} />
+            ) : (
+              <Info className="h-4 w-4" strokeWidth={1.7} />
+            )}
           </div>
 
-          <div className="flex-1 min-w-0 mt-3 sm:mt-0">
-            <h3 id="dialog-title" className="text-lg font-semibold text-foreground mb-2">
+          <div className="flex-1 min-w-0 mt-2 sm:mt-0">
+            <h3 id="dialog-title" className="text-sm font-semibold text-foreground mb-1.5">
               {title}
             </h3>
-            <p className="text-sm text-muted-foreground mb-6">
+            <p className="text-xs text-muted-foreground mb-5 leading-relaxed">
               {message}
             </p>
 
-            <div className="flex flex-col-reverse sm:flex-row gap-3 justify-end">
+            <div className="flex flex-col-reverse sm:flex-row gap-2 justify-end">
               <Button
                 variant="outline"
+                size="sm"
                 onClick={onCancel}
                 className="w-full sm:w-auto"
               >
@@ -82,6 +86,7 @@ export function ConfirmDialog({
               </Button>
               <Button
                 variant={variant === 'danger' ? 'destructive' : 'default'}
+                size="sm"
                 onClick={onConfirm}
                 className="w-full sm:w-auto"
               >

@@ -1,38 +1,109 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useChat as useVercelChat } from '@ai-sdk/react'
 import { DefaultChatTransport } from 'ai'
-import type { ChatMessage } from '@/lib/chat'
-import { DEFAULT_MODEL, getModelsForProvider, getProviderForModel } from '@/lib/models'
-import { useAPIKeyStore } from '@/lib/api-key-store'
-import { useChatStore } from '@/lib/store'
+import { getMessageText, type ChatMessage } from '@/lib/chat'
+import {
+  DEFAULT_MODEL,
+  getDefaultModelForProvider,
+  getProviderForModel,
+  isRetiredGeminiModel,
+  upgradeDeprecatedModelId,
+  type ModelInfo,
+  type Provider,
+} from '@/lib/models'
+import {
+  resolveEndpointForModel,
+  useAPIKeyStore,
+} from '@/lib/api-key-store'
+import { getCloudPresetById } from '@/lib/providers-catalog'
+import {
+  compactMessagesForContext,
+  extractCandidateFactsFromText,
+  getRelevantMemories,
+  getRelevantRagChunks,
+  parseInlineMemoryCommand,
+  useMemoryStore,
+} from '@/lib/memory-store'
+import { useChatStore, type ChatTabSettings } from '@/lib/store'
+
+// Track which endpoints have already been auto-verified during this browser session
+const autoVerifiedEndpointsSession = new Set<string>()
+
+function getDirectKeyForProvider(provider: Provider, storeState = useAPIKeyStore.getState()): string {
+  switch (provider) {
+    case 'google': return storeState.googleKey || ''
+    case 'openrouter': return storeState.openrouterKey || ''
+    case 'openai': return storeState.openaiKey || ''
+    case 'anthropic': return storeState.anthropicKey || ''
+    case 'xai': return storeState.xaiKey || ''
+    case 'groq': return storeState.groqKey || ''
+    case 'custom': return storeState.customKey || ''
+  }
+}
+
+function getKeyForProvider(provider: Provider, storeState = useAPIKeyStore.getState()): string {
+  const safeEndpoints = Array.isArray(storeState.endpoints) ? storeState.endpoints : []
+  const matchingEndpoint = safeEndpoints.find(
+    (ep) =>
+      ep.enabled &&
+      (ep.presetId === provider ||
+        getCloudPresetById(ep.presetId)?.providerKey === provider ||
+        (provider === 'custom' &&
+          (ep.kind === 'local' ||
+            !['google', 'openai', 'anthropic', 'openrouter', 'groq', 'xai'].includes(ep.presetId)))),
+  )
+  if (matchingEndpoint && (matchingEndpoint.apiKey?.trim() || matchingEndpoint.kind === 'local')) {
+    return matchingEndpoint.apiKey?.trim() || (matchingEndpoint.kind === 'local' ? 'local-endpoint' : '')
+  }
+
+  return getDirectKeyForProvider(provider, storeState)
+}
 
 function requireProviderKey(model: string, setShowSettings: (show: boolean) => void): boolean {
-  const tabModelProvider = getProviderForModel(model)
   const storeState = useAPIKeyStore.getState()
-  
-  let key = ''
-  switch(tabModelProvider) {
-    case 'google': key = storeState.googleKey; break;
-    case 'openrouter': key = storeState.openrouterKey; break;
-    case 'openai': key = storeState.openaiKey; break;
-    case 'anthropic': key = storeState.anthropicKey; break;
-    case 'xai': key = storeState.xaiKey; break;
-    case 'groq': key = storeState.groqKey; break;
+  const matchedEp = resolveEndpointForModel(model, storeState)
+  if (matchedEp && (matchedEp.apiKey?.trim().length > 0 || matchedEp.kind === 'local')) {
+    return true
   }
+
+  const tabModelProvider = getProviderForModel(model)
+  const key = getKeyForProvider(tabModelProvider, storeState)
 
   if (!key) {
     storeState.setProvider(tabModelProvider)
     setShowSettings(true)
     return false
   }
-  
+
   return true
 }
 
 export function useChat(sessionId: string, tabId: string) {
   const { sessions, updateTab, renameTab, setShowSettings } = useChatStore()
   const provider = useAPIKeyStore((state) => state.provider)
-  const prevMessagesRef = useRef<string>('')
+  const rawEndpoints = useAPIKeyStore((state) => state.endpoints)
+  const googleKey = useAPIKeyStore((state) => state.googleKey)
+  const openrouterKey = useAPIKeyStore((state) => state.openrouterKey)
+  const openaiKey = useAPIKeyStore((state) => state.openaiKey)
+  const anthropicKey = useAPIKeyStore((state) => state.anthropicKey)
+  const xaiKey = useAPIKeyStore((state) => state.xaiKey)
+  const groqKey = useAPIKeyStore((state) => state.groqKey)
+  const customKey = useAPIKeyStore((state) => state.customKey)
+  const discoveredModels = useAPIKeyStore((state) => state.discoveredModels)
+  const rawFavoriteModels = useAPIKeyStore((state) => state.favoriteModels)
+  const modelUsage = useAPIKeyStore((state) => state.modelUsage)
+
+  const endpoints = useMemo(
+    () => (Array.isArray(rawEndpoints) ? rawEndpoints : []),
+    [rawEndpoints],
+  )
+  const favoriteModels = useMemo(
+    () => (Array.isArray(rawFavoriteModels) ? rawFavoriteModels : []),
+    [rawFavoriteModels],
+  )
+
+  const prevFingerprintRef = useRef<string>('')
+  const latestMessagesRef = useRef<ChatMessage[]>([])
 
   const session = useMemo(
     () => sessions.find((currentSession) => currentSession.id === sessionId),
@@ -48,37 +119,136 @@ export function useChat(sessionId: string, tabId: string) {
     () =>
       new DefaultChatTransport<ChatMessage>({
         api: '/api/chat',
-        headers: () => {
+        prepareSendMessagesRequest: ({ messages: outgoingMessages, body: extraBody, headers: extraHeaders }) => {
           const store = useAPIKeyStore.getState()
-          const headers = new Headers()
-          
           const currentSession = useChatStore.getState().sessions.find(
             (candidateSession) => candidateSession.id === sessionId,
           )
           const currentTab = currentSession?.tabs.find((candidateTab) => candidateTab.id === tabId)
-          const model = currentTab?.model ?? DEFAULT_MODEL
-          const modelProvider = getProviderForModel(model)
+          let model = upgradeDeprecatedModelId(currentTab?.model ?? DEFAULT_MODEL)
 
-          // Only send the specific key required for the active model
-          switch (modelProvider) {
-            case 'google': if (store.googleKey) headers.set('X-Google-API-Key', store.googleKey); break;
-            case 'openrouter': if (store.openrouterKey) headers.set('X-OpenRouter-API-Key', store.openrouterKey); break;
-            case 'openai': if (store.openaiKey) headers.set('X-OpenAI-API-Key', store.openaiKey); break;
-            case 'anthropic': if (store.anthropicKey) headers.set('X-Anthropic-API-Key', store.anthropicKey); break;
-            case 'xai': if (store.xaiKey) headers.set('X-xAI-API-Key', store.xaiKey); break;
-            case 'groq': if (store.groqKey) headers.set('X-Groq-API-Key', store.groqKey); break;
+          const matchedEndpoint = resolveEndpointForModel(model, store)
+
+          // If the tab's model is not in the matched endpoint's live model list (e.g. tab had a default
+          // model from another provider), align it to the endpoint's top model automatically
+          if (
+            matchedEndpoint &&
+            Array.isArray(matchedEndpoint.models) &&
+            matchedEndpoint.models.length > 0 &&
+            !matchedEndpoint.models.some(
+              (m) =>
+                m.id === model ||
+                m.id.replace(/^custom:/, '') === model.replace(/^custom:/, ''),
+            )
+          ) {
+            model = matchedEndpoint.models[0].id
           }
 
-          return headers
-        },
-        body: () => {
-          const currentSession = useChatStore.getState().sessions.find(
-            (candidateSession) => candidateSession.id === sessionId,
-          )
-          const currentTab = currentSession?.tabs.find((candidateTab) => candidateTab.id === tabId)
+          const preset = matchedEndpoint ? getCloudPresetById(matchedEndpoint.presetId) : undefined
+          const resolvedProvider: Provider =
+            preset?.providerKey ??
+            (matchedEndpoint?.presetId === 'google'
+              ? 'google'
+              : matchedEndpoint?.presetId === 'openai'
+                ? 'openai'
+                : matchedEndpoint?.presetId === 'anthropic'
+                  ? 'anthropic'
+                  : matchedEndpoint?.presetId === 'openrouter'
+                    ? 'openrouter'
+                    : matchedEndpoint?.presetId === 'groq'
+                      ? 'groq'
+                      : matchedEndpoint?.presetId === 'xai'
+                        ? 'xai'
+                        : matchedEndpoint
+                          ? 'custom'
+                          : getProviderForModel(model))
+
+          const resolvedProtocol =
+            matchedEndpoint?.protocol ??
+            preset?.protocol ??
+            (resolvedProvider === 'google'
+              ? 'google'
+              : resolvedProvider === 'anthropic'
+                ? 'anthropic'
+                : resolvedProvider === 'openai'
+                  ? 'openai'
+                  : 'openai-compat')
+
+          const resolvedApiKey =
+            matchedEndpoint?.apiKey?.trim() || getKeyForProvider(resolvedProvider, store)
+          const resolvedBaseUrl =
+            matchedEndpoint?.baseUrl?.trim() ||
+            preset?.baseUrl ||
+            (resolvedProvider === 'custom' ? store.customBaseUrl : '')
+
+          const headers = new Headers(extraHeaders)
+          if (resolvedProtocol) headers.set('X-Endpoint-Protocol', resolvedProtocol)
+          if (matchedEndpoint?.presetId) headers.set('X-Endpoint-Preset', matchedEndpoint.presetId)
+          if (resolvedBaseUrl) headers.set('X-Custom-Base-URL', resolvedBaseUrl)
+          if (resolvedApiKey) headers.set('X-Custom-API-Key', resolvedApiKey)
+
+          switch (resolvedProvider) {
+            case 'google':
+              if (resolvedApiKey) headers.set('X-Google-API-Key', resolvedApiKey)
+              break
+            case 'openrouter':
+              if (resolvedApiKey) headers.set('X-OpenRouter-API-Key', resolvedApiKey)
+              break
+            case 'openai':
+              if (resolvedApiKey) headers.set('X-OpenAI-API-Key', resolvedApiKey)
+              break
+            case 'anthropic':
+              if (resolvedApiKey) headers.set('X-Anthropic-API-Key', resolvedApiKey)
+              break
+            case 'xai':
+              if (resolvedApiKey) headers.set('X-xAI-API-Key', resolvedApiKey)
+              break
+            case 'groq':
+              if (resolvedApiKey) headers.set('X-Groq-API-Key', resolvedApiKey)
+              break
+          }
+
+          const memState = useMemoryStore.getState()
+          const lastUserMsg = [...outgoingMessages].reverse().find((m) => m.role === 'user')
+          const queryText = lastUserMsg ? getMessageText(lastUserMsg) : ''
+
+          let matchedMemories: string[] = []
+          if (memState.memoryEnabled && queryText) {
+            const relevant = getRelevantMemories(queryText, memState.memories)
+            matchedMemories = relevant.map((m) => m.text)
+            if (relevant.length > 0) {
+              memState.incrementMemoryUses(relevant.map((m) => m.id))
+            }
+          }
+
+          const matchedRagChunks =
+            memState.ragEnabled && queryText
+              ? getRelevantRagChunks(queryText, memState.ragDocuments, 4)
+              : []
 
           return {
-            model: currentTab?.model ?? DEFAULT_MODEL,
+            headers,
+            body: {
+              ...extraBody,
+              messages: outgoingMessages,
+              model: model.replace(/^custom:/, ''),
+              provider: resolvedProvider,
+              protocol: resolvedProtocol,
+              presetId: matchedEndpoint?.presetId || resolvedProvider,
+              apiKey: resolvedApiKey,
+              baseUrl: resolvedBaseUrl,
+              sessionId,
+              memories: matchedMemories,
+              ragChunks: matchedRagChunks,
+              memoryEnabled: memState.memoryEnabled,
+              ragEnabled: memState.ragEnabled,
+              contextCompactionEnabled: memState.contextCompactionEnabled,
+              contextThresholdPercent: memState.contextThresholdPercent,
+              systemPrompt: currentTab?.settings?.systemPrompt,
+              temperature: currentTab?.settings?.temperature,
+              maxTokens: currentTab?.settings?.maxTokens,
+              thinkingEnabled: currentTab?.settings?.thinkingEnabled,
+            },
           }
         },
       }),
@@ -93,50 +263,324 @@ export function useChat(sessionId: string, tabId: string) {
     status,
     stop,
     error,
+    clearError,
   } = useVercelChat<ChatMessage>({
     id: tabId,
     messages: tab?.messages ?? [],
     transport,
   })
 
-  const hasAnyKey = useAPIKeyStore((state) => 
-    state.googleKey.length > 0 || 
-    state.openrouterKey.length > 0 || 
-    state.openaiKey.length > 0 || 
-    state.anthropicKey.length > 0 || 
-    state.xaiKey.length > 0 || 
-    state.groqKey.length > 0
+  const hasApiKey = Boolean(
+    endpoints.some((ep) => ep.enabled && ((ep.apiKey || '').trim().length > 0 || ep.kind === 'local')) ||
+      googleKey ||
+      openrouterKey ||
+      openaiKey ||
+      anthropicKey ||
+      xaiKey ||
+      groqKey ||
+      customKey,
   )
-  
-  const hasApiKey = hasAnyKey
 
   const isLoading = status === 'submitted' || status === 'streaming'
 
-  // Sync messages back to store only when they actually change
+  // Passive self-healing: auto-hide a model if chat fails with a permanent access/quota error
+  useEffect(() => {
+    const errMsg = (error?.message || '').toLowerCase()
+    if (!errMsg || !tab?.model) return
+    const isPermanent =
+      errMsg.includes('no longer available') ||
+      errMsg.includes('not found') ||
+      errMsg.includes('not supported') ||
+      errMsg.includes('does not have access') ||
+      errMsg.includes('permission denied') ||
+      errMsg.includes('limit: 0') ||
+      errMsg.includes('http 403') ||
+      errMsg.includes('http 404')
+    if (!isPermanent) return
+    const storeState = useAPIKeyStore.getState()
+    const ep = resolveEndpointForModel(tab.model, storeState)
+    if (ep) {
+      storeState.hideEndpointModel(ep.id, tab.model)
+    }
+  }, [error, tab?.model])
+
+  // Sync with Python backend on mount
+  useEffect(() => {
+    useMemoryStore.getState().syncWithBackend().catch(() => {})
+  }, [])
+
+  // Auto-discover exact live models for any saved API keys / endpoints that haven't been verified yet
+  useEffect(() => {
+    const keyStore = useAPIKeyStore.getState()
+    const currentEndpoints = Array.isArray(keyStore.endpoints) ? keyStore.endpoints : []
+
+    const legacyKeys: Array<{ presetId: string; key: string }> = [
+      { presetId: 'google', key: googleKey },
+      { presetId: 'openai', key: openaiKey },
+      { presetId: 'anthropic', key: anthropicKey },
+      { presetId: 'openrouter', key: openrouterKey },
+      { presetId: 'groq', key: groqKey },
+      { presetId: 'xai', key: xaiKey },
+    ]
+
+    for (const item of legacyKeys) {
+      if (item.key && !currentEndpoints.some((ep) => ep.presetId === item.presetId && ep.apiKey === item.key)) {
+        const preset = getCloudPresetById(item.presetId)
+        if (preset) {
+          keyStore.upsertEndpoint({
+            name: preset.name,
+            presetId: preset.id,
+            kind: 'api',
+            protocol: preset.protocol,
+            baseUrl: preset.baseUrl,
+            apiKey: item.key,
+            enabled: true,
+            models: [],
+            hiddenModels: [],
+          })
+        }
+      }
+    }
+
+    const updatedEndpoints = Array.isArray(useAPIKeyStore.getState().endpoints)
+      ? useAPIKeyStore.getState().endpoints
+      : []
+
+    for (const ep of updatedEndpoints) {
+      if (!ep.enabled) continue
+      if (ep.kind !== 'local' && !ep.apiKey?.trim()) continue
+
+      const hasRetired = Array.isArray(ep.models) && ep.models.some((m) => isRetiredGeminiModel(m.id))
+      const needsProbe =
+        !autoVerifiedEndpointsSession.has(ep.id) &&
+        (!Array.isArray(ep.models) || ep.models.length === 0 || !ep.lastCheckedAt || hasRetired)
+
+      if (!needsProbe) continue
+      autoVerifiedEndpointsSession.add(ep.id)
+
+      fetch('/api/models/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: getCloudPresetById(ep.presetId)?.providerKey ?? 'custom',
+          presetId: ep.presetId,
+          apiKey: ep.apiKey,
+          baseUrl: ep.baseUrl,
+          isLocal: ep.kind === 'local',
+        }),
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data?.ok && Array.isArray(data.models) && data.models.length > 0) {
+            useAPIKeyStore.getState().updateEndpointStatus(ep.id, {
+              online: true,
+              latencyMs: data.latencyMs,
+              error: undefined,
+              lastCheckedAt: new Date().toISOString(),
+              models: data.models,
+            })
+            const preset = getCloudPresetById(data.presetId || ep.presetId)
+            if (preset) {
+              useAPIKeyStore.getState().setDiscoveredModels(preset.providerKey, data.models)
+            }
+          } else if (data && !data.ok) {
+            useAPIKeyStore.getState().updateEndpointStatus(ep.id, {
+              online: false,
+              latencyMs: data.latencyMs,
+              error: data.error,
+              lastCheckedAt: new Date().toISOString(),
+            })
+          }
+        })
+        .catch(() => {})
+    }
+  }, [
+    endpoints,
+    googleKey,
+    openaiKey,
+    anthropicKey,
+    openrouterKey,
+    groqKey,
+    xaiKey,
+  ])
+
+  const activeTabProvider = tab ? getProviderForModel(tab.model) : provider
+
+  // Build available models from live discovered models of connected keys & local servers
+  const models = useMemo(() => {
+    const seen = new Set<string>()
+    const collected: ModelInfo[] = []
+
+    for (const ep of endpoints) {
+      if (!ep.enabled) continue
+      if (ep.kind !== 'local' && !ep.apiKey?.trim()) continue
+      const hiddenSet = new Set(Array.isArray(ep.hiddenModels) ? ep.hiddenModels : [])
+      const verifiedSet =
+        ep.kind === 'api' && Array.isArray(ep.verifiedModels)
+          ? new Set(ep.verifiedModels)
+          : null
+      const epModels = Array.isArray(ep.models) ? ep.models : []
+      for (const m of epModels) {
+        const cleanId = m?.id ? m.id.replace(/^custom:/, '') : ''
+        if (!m || !cleanId || hiddenSet.has(m.id) || hiddenSet.has(cleanId)) continue
+        if (verifiedSet && !verifiedSet.has(m.id) && !verifiedSet.has(cleanId)) continue
+        if (!seen.has(cleanId)) {
+          seen.add(cleanId)
+          collected.push({
+            ...m,
+            id: cleanId,
+            endpointId: ep.id,
+            providerLabel: m.providerLabel || ep.name,
+          })
+        }
+      }
+    }
+
+    // Include any discoveredModels for legacy provider keys if not already in endpoints
+    const allProviders: Provider[] = ['google', 'openai', 'anthropic', 'openrouter', 'groq', 'xai', 'custom']
+    const storeState = useAPIKeyStore.getState()
+    for (const p of allProviders) {
+      if (!getDirectKeyForProvider(p, storeState)) continue
+      if (endpoints.some((ep) => ep.presetId === p && ep.models.length > 0)) continue
+      const discovered = discoveredModels?.[p]
+      if (Array.isArray(discovered) && discovered.length > 0) {
+        for (const m of discovered) {
+          if (m && m.id && !seen.has(m.id)) {
+            seen.add(m.id)
+            collected.push(m)
+          }
+        }
+      }
+    }
+
+    const favSet = new Set(favoriteModels)
+    const usageMap = modelUsage ?? {}
+    return [...collected].sort((a, b) => {
+      const aFav = favSet.has(a.id) ? 1 : 0
+      const bFav = favSet.has(b.id) ? 1 : 0
+      if (aFav !== bFav) return bFav - aFav
+
+      const aUsage = usageMap[a.id]?.count ?? 0
+      const bUsage = usageMap[b.id]?.count ?? 0
+      if (aUsage !== bUsage) return bUsage - aUsage
+
+      const aActive = a.provider === activeTabProvider ? 1 : 0
+      const bActive = b.provider === activeTabProvider ? 1 : 0
+      return bActive - aActive
+    })
+  }, [
+    endpoints,
+    activeTabProvider,
+    discoveredModels,
+    favoriteModels,
+    modelUsage,
+  ])
+
+  // Ensure the active tab always uses a valid live model from the user's connected keys
+  useEffect(() => {
+    if (!tab || models.length === 0) return
+
+    const cleanTabModel = tab.model.replace(/^custom:/, '')
+    const currentModelExistsInLive = models.some(
+      (m) => m.id === tab.model || m.id === cleanTabModel,
+    )
+    if (!currentModelExistsInLive || isRetiredGeminiModel(tab.model)) {
+      const nextModel = models[0].id
+      if (nextModel && nextModel !== tab.model) {
+        updateTab(sessionId, tabId, { model: nextModel })
+      }
+    }
+  }, [tab, models, sessionId, tabId, updateTab])
+
+  // Sync messages (including streamed assistant content & finish usage telemetry) back to IndexedDB store
   useEffect(() => {
     if (!tab) {
       return
     }
 
-    const fingerprint = JSON.stringify(messages.map((m) => m.id))
-    if (fingerprint === prevMessagesRef.current) {
+    latestMessagesRef.current = messages
+    const fingerprint = JSON.stringify(
+      messages.map((m) => [m.id, m.role, m.parts, m.metadata]),
+    )
+
+    if (fingerprint === prevFingerprintRef.current) {
       return
     }
 
-    prevMessagesRef.current = fingerprint
-    updateTab(sessionId, tabId, { messages })
-  }, [messages, sessionId, tab, tabId, updateTab])
+    if (status === 'streaming') {
+      const timer = setTimeout(() => {
+        prevFingerprintRef.current = fingerprint
+        updateTab(sessionId, tabId, { messages: latestMessagesRef.current })
+      }, 350)
 
-  // Models available for the current provider
-  const models = useMemo(() => getModelsForProvider(provider), [provider])
+      return () => clearTimeout(timer)
+    }
+
+    prevFingerprintRef.current = fingerprint
+    updateTab(sessionId, tabId, { messages })
+  }, [messages, status, sessionId, tab, tabId, updateTab])
+
+  // Flush any unsaved streamed messages on unmount
+  useEffect(() => {
+    return () => {
+      const currentMessages = latestMessagesRef.current
+      const fingerprint = JSON.stringify(
+        currentMessages.map((m) => [m.id, m.role, m.parts, m.metadata]),
+      )
+      if (fingerprint && fingerprint !== prevFingerprintRef.current) {
+        prevFingerprintRef.current = fingerprint
+        useChatStore.getState().updateTab(sessionId, tabId, { messages: currentMessages })
+      }
+    }
+  }, [sessionId, tabId])
 
   const sendMessage = useCallback(
     async (content: string) => {
-      if (!tab || !requireProviderKey(tab.model, setShowSettings)) return
+      if (!tab) return
+
+      let effectiveModel = tab.model
+      if (models.length > 0 && !models.some((m) => m.id === effectiveModel)) {
+        effectiveModel = models[0].id
+        updateTab(sessionId, tabId, { model: effectiveModel })
+      } else if (models.length === 0) {
+        const ep = resolveEndpointForModel(effectiveModel)
+        if (ep) {
+          const preset = getCloudPresetById(ep.presetId)
+          effectiveModel = getDefaultModelForProvider(preset?.providerKey ?? 'google')
+        }
+      }
+
+      if (!requireProviderKey(effectiveModel, setShowSettings)) return
+
+      clearError?.()
+
+      const memState = useMemoryStore.getState()
+      const inlineCmd = parseInlineMemoryCommand(content)
+      if (inlineCmd.isCommand && inlineCmd.extractedText) {
+        memState.addMemory(inlineCmd.extractedText)
+      } else if (memState.memoryEnabled) {
+        const autoFacts = extractCandidateFactsFromText(content)
+        for (const fact of autoFacts) {
+          memState.addMemory(fact.text, fact.category, 'auto')
+        }
+      }
 
       if (tab.name === 'New Tab' && messages.length === 0) {
         const preview = content.trim().slice(0, 30)
         renameTab(sessionId, tabId, preview + (content.trim().length > 30 ? '...' : ''))
+      }
+
+      useAPIKeyStore.getState().recordModelUsage(effectiveModel)
+
+      if (memState.contextCompactionEnabled && messages.length > 6) {
+        const compacted = compactMessagesForContext(
+          messages,
+          effectiveModel,
+          memState.contextThresholdPercent,
+        )
+        if (compacted.wasCompacted) {
+          setMessages(compacted.messages)
+        }
       }
 
       await sendChatMessage({
@@ -145,16 +589,31 @@ export function useChat(sessionId: string, tabId: string) {
           createdAt: new Date().toISOString(),
         },
       })
+
+      useMemoryStore.getState().syncWithBackend().catch(() => {})
     },
-    [messages.length, renameTab, sendChatMessage, sessionId, setShowSettings, tab, tabId],
+    [
+      clearError,
+      messages,
+      models,
+      renameTab,
+      sendChatMessage,
+      sessionId,
+      setMessages,
+      setShowSettings,
+      tab,
+      tabId,
+      updateTab,
+    ],
   )
 
   const regenerateResponse = useCallback(
     async (messageId?: string) => {
       if (!requireProviderKey(tab?.model ?? DEFAULT_MODEL, setShowSettings)) return
+      clearError?.()
       await regenerate(messageId ? { messageId } : undefined)
     },
-    [regenerate, setShowSettings, tab?.model],
+    [clearError, regenerate, setShowSettings, tab?.model],
   )
 
   const deleteTurn = useCallback(
@@ -169,23 +628,20 @@ export function useChat(sessionId: string, tabId: string) {
     async (messageId: string, newContent: string) => {
       if (!requireProviderKey(tab?.model ?? DEFAULT_MODEL, setShowSettings)) return
 
-      // Find where this message is in the history
-      const index = messages.findIndex(m => m.id === messageId)
+      const index = messages.findIndex((m) => m.id === messageId)
       if (index === -1) return
 
-      // Truncate history to right before the edited message
-      const previousMessages = messages.slice(0, index)
-      setMessages(previousMessages)
+      clearError?.()
 
-      // Send the new message, which will append to the newly truncated history
       await sendChatMessage({
         text: newContent,
+        messageId,
         metadata: {
           createdAt: new Date().toISOString(),
         },
       })
     },
-    [messages, setMessages, sendChatMessage, setShowSettings, tab?.model]
+    [clearError, messages, sendChatMessage, setShowSettings, tab?.model],
   )
 
   const changeModel = useCallback(
@@ -194,14 +650,25 @@ export function useChat(sessionId: string, tabId: string) {
         return
       }
 
-      // If the model belongs to a different provider, switch the provider too
-      const modelProvider = getProviderForModel(model)
+      const cleanModel = model.replace(/^custom:/, '')
+      const ep = resolveEndpointForModel(cleanModel)
+      const preset = ep ? getCloudPresetById(ep.presetId) : undefined
+      const modelProvider = preset?.providerKey ?? getProviderForModel(cleanModel)
       const currentProvider = useAPIKeyStore.getState().provider
       if (modelProvider !== currentProvider) {
         useAPIKeyStore.getState().setProvider(modelProvider)
       }
 
-      updateTab(sessionId, tabId, { model })
+      updateTab(sessionId, tabId, { model: cleanModel })
+    },
+    [sessionId, tab, tabId, updateTab],
+  )
+
+  const updateTabSettings = useCallback(
+    (updates: ChatTabSettings) => {
+      if (!tab) return
+      const next: ChatTabSettings = { ...tab.settings, ...updates }
+      updateTab(sessionId, tabId, { settings: next })
     },
     [sessionId, tab, tabId, updateTab],
   )
@@ -218,6 +685,7 @@ export function useChat(sessionId: string, tabId: string) {
     regenerateResponse,
     deleteTurn,
     changeModel,
+    updateTabSettings,
     stop,
   }
 }

@@ -8,6 +8,7 @@ import { TopBar } from '@/components/chat/TopBar'
 import { ChatTimeline } from '@/components/chat/ChatTimeline'
 import { ToastContainer, useToast } from '@/components/ui/toast'
 import { useChatStore } from '@/lib/store'
+import { hasConfiguredProvider, useAPIKeyStore } from '@/lib/api-key-store'
 import { cn } from '@/lib/utils'
 import { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react'
 
@@ -33,8 +34,16 @@ export function useTimeline() {
 }
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
-  const { sidebarCollapsed, setSidebarCollapsed, showSettings, setShowSettings, setShowSearchPalette, setShowSessionPalette, showSearchPalette, showSessionPalette, activeSessionId, sessions } = useChatStore()
+  const { sidebarCollapsed, setSidebarCollapsed, showSettings, setShowSettings, setShowSearchPalette, setShowSessionPalette, showSearchPalette, showSessionPalette, activeSessionId, sessions, hydrated: chatHydrated, syncWithBackend } = useChatStore()
+  const isConfigured = useAPIKeyStore(hasConfiguredProvider)
+  const keysHydrated = useAPIKeyStore((s) => s.hydrated)
+  const effectiveSidebarCollapsed = !keysHydrated || !isConfigured || sidebarCollapsed
   const toast = useToast()
+
+  useEffect(() => {
+    if (!chatHydrated) return
+    void syncWithBackend()
+  }, [chatHydrated, syncWithBackend])
   const [isHoveringEdge, setIsHoveringEdge] = useState(false)
   const [showTimeline, setShowTimeline] = useState(false)
   const [sidebarOpenedByHover, setSidebarOpenedByHover] = useState(false)
@@ -73,8 +82,11 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
         return
       }
 
-      // Escape — close any open overlay
+      // Escape — close any open overlay (unless a child confirmation/rename dialog is open)
       if (e.key === 'Escape') {
+        if (document.querySelector('[role="dialog"]')) {
+          return
+        }
         if (showSettings) {
           setShowSettings(false)
           return
@@ -94,8 +106,9 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [showSettings, showSearchPalette, showSessionPalette, setShowSettings, setShowSearchPalette, setShowSessionPalette])
 
-  // Hover to open sidebar — throttled mousemove
+  // Hover to open sidebar — throttled mousemove (disabled until configured)
   const handleMouseMove = useCallback((e: MouseEvent) => {
+    if (!keysHydrated || !isConfigured) return
     const now = Date.now()
     if (now - lastMoveTime.current < 32) {
       return // ~30fps throttle
@@ -131,7 +144,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
         closeTimerRef.current = null
       }
     }
-  }, [sidebarOpenedByHover, setSidebarCollapsed])
+  }, [sidebarOpenedByHover, setSidebarCollapsed, keysHydrated, isConfigured])
 
   useEffect(() => {
     window.addEventListener('mousemove', handleMouseMove)
@@ -145,9 +158,9 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={toast}>
       <TimelineContext.Provider value={{ showTimeline }}>
-        <div className="flex h-screen flex-col bg-background overflow-hidden">
+        <div className="flex h-dvh flex-col bg-background overflow-hidden">
           {/* Hover indicator for collapsed sidebar */}
-          {sidebarCollapsed && isHoveringEdge && (
+          {isConfigured && sidebarCollapsed && isHoveringEdge && (
             <div className="fixed left-0 top-0 bottom-0 w-1 bg-primary/50 z-40 transition-opacity" />
           )}
 
@@ -164,7 +177,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
             <aside
               className={cn(
                 'transition-all duration-300 ease-in-out overflow-hidden flex-shrink-0 min-h-0',
-                sidebarCollapsed ? 'w-0' : 'w-[333px]'
+                effectiveSidebarCollapsed ? 'w-0' : 'w-[260px]'
               )}
               onMouseEnter={() => {
                 // Cancel any pending close timer when entering sidebar
@@ -195,7 +208,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
             <aside
               className={cn(
                 'transition-all duration-300 ease-in-out overflow-hidden flex-shrink-0 min-h-0 border-l border-border/50',
-                showTimeline ? 'w-80 opacity-100' : 'w-0 opacity-0'
+                isConfigured && showTimeline ? 'w-80 opacity-100' : 'w-0 opacity-0'
               )}
             >
               {/* Only render timeline if we have an active session and tab */}

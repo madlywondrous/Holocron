@@ -1,14 +1,29 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { normalizeStoredMessage, type ChatMessage } from '@/lib/chat'
-import { DEFAULT_MODEL, isSupportedModel } from '@/lib/models'
+import {
+  DEFAULT_MODEL,
+  getDefaultModelForProvider,
+  isSupportedModel,
+  upgradeDeprecatedModelId,
+  type Provider,
+} from '@/lib/models'
+import { useAPIKeyStore } from '@/lib/api-key-store'
 import { idbStorage } from '@/lib/idb-storage'
+
+export interface ChatTabSettings {
+  systemPrompt?: string
+  temperature?: number
+  maxTokens?: number
+  thinkingEnabled?: boolean
+}
 
 export interface ChatTab {
   id: string
   name: string
   model: string
   messages: ChatMessage[]
+  settings?: ChatTabSettings
 }
 
 export interface Session {
@@ -25,12 +40,16 @@ interface ChatStore {
   activeSessionId?: string
   hydrated: boolean
   initialized: boolean
+  backendSynced: boolean
   sidebarCollapsed: boolean
   showSettings: boolean
   showSessionPalette: boolean
   showSearchPalette: boolean
+  pendingScrollMessageId: string | null
   initializeApp: () => void
   setHydrated: (hydrated: boolean) => void
+  syncWithBackend: () => Promise<void>
+  replaceSessions: (sessions: Session[]) => void
   createSession: (name?: string) => string
   deleteSession: (sessionId: string) => void
   setActiveSession: (sessionId: string) => void
@@ -44,17 +63,63 @@ interface ChatStore {
   setShowSettings: (show: boolean) => void
   setShowSessionPalette: (show: boolean) => void
   setShowSearchPalette: (show: boolean) => void
+  setPendingScrollMessageId: (messageId: string | null) => void
 }
 
 function now() {
   return new Date().toISOString()
 }
 
-function createTabRecord(name = 'New Tab', model = DEFAULT_MODEL): ChatTab {
+function resolvePreferredDefaultModel(): string {
+  const keyState = useAPIKeyStore.getState()
+  const endpoints = Array.isArray(keyState.endpoints) ? keyState.endpoints : []
+  const enabledEp = endpoints.find(
+    (ep) => ep && ep.enabled && ((ep.apiKey || '').trim().length > 0 || ep.kind === 'local'),
+  )
+  if (enabledEp) {
+    const models = Array.isArray(enabledEp.models) ? enabledEp.models : []
+    const hidden = new Set(Array.isArray(enabledEp.hiddenModels) ? enabledEp.hiddenModels : [])
+    const visible = models.filter((m) => m && !hidden.has(m.id))
+    if (visible[0]?.id) return upgradeDeprecatedModelId(visible[0].id)
+    if (models[0]?.id) return upgradeDeprecatedModelId(models[0].id)
+  }
+
+  const candidateProviders: Provider[] = [
+    keyState.provider,
+    'google',
+    'openai',
+    'anthropic',
+    'openrouter',
+    'groq',
+    'xai',
+    'custom',
+  ]
+  for (const prov of candidateProviders) {
+    const hasKey =
+      (prov === 'google' && keyState.googleKey) ||
+      (prov === 'openai' && keyState.openaiKey) ||
+      (prov === 'anthropic' && keyState.anthropicKey) ||
+      (prov === 'openrouter' && keyState.openrouterKey) ||
+      (prov === 'groq' && keyState.groqKey) ||
+      (prov === 'xai' && keyState.xaiKey) ||
+      (prov === 'custom' && (keyState.customKey || keyState.customBaseUrl))
+    if (hasKey) {
+      const discovered = keyState.discoveredModels?.[prov]
+      if (Array.isArray(discovered) && discovered.length > 0 && discovered[0]?.id) {
+        return upgradeDeprecatedModelId(discovered[0].id)
+      }
+      return getDefaultModelForProvider(prov)
+    }
+  }
+
+  return DEFAULT_MODEL
+}
+
+function createTabRecord(name = 'New Tab', model?: string): ChatTab {
   return {
     id: crypto.randomUUID(),
     name,
-    model,
+    model: upgradeDeprecatedModelId(model ?? resolvePreferredDefaultModel()),
     messages: [],
   }
 }
@@ -73,6 +138,15 @@ function createSessionRecord(name = 'New Session'): Session {
   }
 }
 
+function getNextSessionName(sessions: Session[]): string {
+  const existingNumbers = sessions.map((session) => {
+    const match = /^Session\s+(\d+)$/i.exec(session.name.trim())
+    return match ? Number(match[1]) : 0
+  })
+  const nextNumber = Math.max(sessions.length, ...existingNumbers) + 1
+  return `Session ${nextNumber}`
+}
+
 function normalizeTimestamp(value: unknown): string {
   if (typeof value === 'string' && value.length > 0) {
     return value
@@ -86,16 +160,21 @@ function normalizeTimestamp(value: unknown): string {
 }
 
 function normalizeTab(tab: ChatTab): ChatTab {
-  return {
+  const upgradedModel = upgradeDeprecatedModelId(tab.model)
+  const normalized: ChatTab = {
     id: typeof tab.id === 'string' && tab.id.length > 0 ? tab.id : crypto.randomUUID(),
     name: typeof tab.name === 'string' && tab.name.trim() ? tab.name : 'New Tab',
-    model: isSupportedModel(tab.model) ? tab.model : DEFAULT_MODEL,
+    model: isSupportedModel(upgradedModel) ? upgradedModel : resolvePreferredDefaultModel(),
     messages: Array.isArray(tab.messages)
       ? tab.messages
           .map((message) => normalizeStoredMessage(message))
           .filter((message): message is ChatMessage => Boolean(message))
       : [],
   }
+  if (tab.settings && typeof tab.settings === 'object') {
+    normalized.settings = tab.settings
+  }
+  return normalized
 }
 
 function ensureSessionHasTab(session: Session): Session {
@@ -134,10 +213,12 @@ export const useChatStore = create<ChatStore>()(
       activeSessionId: undefined,
       hydrated: false,
       initialized: false,
+      backendSynced: false,
       sidebarCollapsed: false,
       showSettings: false,
       showSessionPalette: false,
       showSearchPalette: false,
+      pendingScrollMessageId: null,
 
       initializeApp: () => {
         const state = get()
@@ -170,8 +251,70 @@ export const useChatStore = create<ChatStore>()(
         set({ hydrated })
       },
 
+      syncWithBackend: async () => {
+        try {
+          const res = await fetch('/api/chats', { method: 'GET', cache: 'no-store' })
+          if (!res.ok) return
+          const data = (await res.json()) as {
+            ok?: boolean
+            offline?: boolean
+            sessions?: Session[]
+          }
+          if (data.offline || !data.ok) return
+
+          const remoteSessions = Array.isArray(data.sessions)
+            ? data.sessions.map(ensureSessionHasTab)
+            : []
+          const localSessions = get().sessions.map(ensureSessionHasTab)
+          const localHasMessages = localSessions.some((s) =>
+            s.tabs.some((t) => t.messages.length > 0),
+          )
+
+          if (remoteSessions.length > 0) {
+            const currentActive = get().activeSessionId
+            const hasActive = remoteSessions.some((s) => s.id === currentActive)
+            set({
+              sessions: remoteSessions,
+              activeSessionId: hasActive ? currentActive : remoteSessions[0].id,
+              backendSynced: true,
+              initialized: true,
+            })
+            return
+          }
+
+          if (localHasMessages || localSessions.length > 0) {
+            await fetch('/api/chats', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sessions: localSessions }),
+            })
+          }
+          set({ backendSynced: true })
+        } catch {
+          // Offline or backend not yet started; stay on local IndexedDB cache
+        }
+      },
+
+      replaceSessions: (sessions) => {
+        const normalized = sessions.map(ensureSessionHasTab)
+        if (normalized.length === 0) {
+          const fallback = createSessionRecord()
+          set({
+            sessions: [fallback],
+            activeSessionId: fallback.id,
+          })
+          return
+        }
+        const currentActive = get().activeSessionId
+        const hasActive = normalized.some((s) => s.id === currentActive)
+        set({
+          sessions: normalized,
+          activeSessionId: hasActive ? currentActive : normalized[0].id,
+        })
+      },
+
       createSession: (name) => {
-        const sessionName = name?.trim() || `Session ${get().sessions.length + 1}`
+        const sessionName = name?.trim() || getNextSessionName(get().sessions)
         const session = createSessionRecord(sessionName)
 
         set((state) => ({
@@ -211,7 +354,7 @@ export const useChatStore = create<ChatStore>()(
         set({ activeSessionId: sessionId })
       },
 
-      createTab: (sessionId, name = 'New Tab', model = DEFAULT_MODEL) => {
+      createTab: (sessionId, name = 'New Tab', model) => {
         set((state) => ({
           sessions: state.sessions.map((session) => {
             if (session.id !== sessionId) {
@@ -342,6 +485,10 @@ export const useChatStore = create<ChatStore>()(
       setShowSearchPalette: (show) => {
         set({ showSearchPalette: show })
       },
+
+      setPendingScrollMessageId: (messageId) => {
+        set({ pendingScrollMessageId: messageId })
+      },
     }),
     {
       name: 'holocron-chat-store',
@@ -356,3 +503,30 @@ export const useChatStore = create<ChatStore>()(
     },
   ),
 )
+
+// Debounced push of chat history changes to the Python SQLite backend
+if (typeof window !== 'undefined') {
+  let syncTimer: ReturnType<typeof setTimeout> | null = null
+  let lastSerialized = ''
+
+  useChatStore.subscribe((state, prevState) => {
+    if (!state.backendSynced || state.sessions === prevState.sessions) {
+      return
+    }
+    const serialized = JSON.stringify(state.sessions)
+    if (serialized === lastSerialized) {
+      return
+    }
+    lastSerialized = serialized
+    if (syncTimer) clearTimeout(syncTimer)
+    syncTimer = setTimeout(() => {
+      void fetch('/api/chats', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessions: state.sessions }),
+      }).catch(() => {
+        // Ignore transient offline errors; IndexedDB retains the latest copy
+      })
+    }, 600)
+  })
+}

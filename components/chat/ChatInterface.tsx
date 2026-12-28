@@ -3,12 +3,16 @@
 import { useEffect, useMemo } from 'react'
 import { ChatContainer } from '@/components/chat/ChatContainer'
 import { useChatStore } from '@/lib/store'
+import { useAPIKeyStore } from '@/lib/api-key-store'
 
 export function ChatInterface() {
   const sessions = useChatStore((s) => s.sessions)
   const activeSessionId = useChatStore((s) => s.activeSessionId)
-  const hydrated = useChatStore((s) => s.hydrated)
+  const chatHydrated = useChatStore((s) => s.hydrated)
+  const keysHydrated = useAPIKeyStore((s) => s.hydrated)
   const initializeApp = useChatStore((s) => s.initializeApp)
+
+  const hydrated = chatHydrated && keysHydrated
 
   useEffect(() => {
     if (hydrated) {
@@ -38,8 +42,8 @@ export function ChatInterface() {
     return (
       <div className="flex flex-1 items-center justify-center px-6">
         <div className="text-center space-y-3">
-          <p className="text-lg font-semibold text-foreground">Holocron is ready</p>
-          <p className="text-sm text-muted-foreground/70">Open settings, add your Gemini key, and start chatting.</p>
+          <p className="text-sm font-semibold text-foreground">Holocron is ready</p>
+          <p className="text-sm text-muted-foreground/70">Open settings, add your API key, and start chatting.</p>
         </div>
       </div>
     )
@@ -47,7 +51,11 @@ export function ChatInterface() {
 
   return (
     <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
-      <ChatContainer sessionId={activeSession.id} tabId={activeTab.id} />
+      <ChatContainer
+        key={`${activeSession.id}:${activeTab.id}`}
+        sessionId={activeSession.id}
+        tabId={activeTab.id}
+      />
     </div>
   )
 }

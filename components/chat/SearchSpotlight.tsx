@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileText, Layers, MessageSquare, Search } from 'lucide-react'
 import { getMessageText } from '@/lib/chat'
 import { Input } from '@/components/ui/input'
 import { useChatStore } from '@/lib/store'
@@ -11,13 +12,21 @@ interface SearchResult {
   type: 'session' | 'tab' | 'message'
   sessionId: string
   tabId?: string
+  messageId?: string
   headline: string
   metadata?: string
   preview?: string
 }
 
 export function SearchSpotlight() {
-  const { sessions, showSearchPalette, setShowSearchPalette, setActiveSession, setActiveTab } = useChatStore()
+  const {
+    sessions,
+    showSearchPalette,
+    setShowSearchPalette,
+    setActiveSession,
+    setActiveTab,
+    setPendingScrollMessageId,
+  } = useChatStore()
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -32,21 +41,6 @@ export function SearchSpotlight() {
     setDebouncedQuery('')
     requestAnimationFrame(() => inputRef.current?.focus())
   }, [showSearchPalette])
-
-  useEffect(() => {
-    if (!showSearchPalette) {
-      return
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setShowSearchPalette(false)
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [setShowSearchPalette, showSearchPalette])
 
   // Debounce the query by 200ms to avoid searching on every keystroke
   useEffect(() => {
@@ -111,6 +105,7 @@ export function SearchSpotlight() {
             type: 'message',
             sessionId: session.id,
             tabId: tab.id,
+            messageId: message.id,
             headline: tab.name,
             metadata: `${session.name} • ${message.role}`,
             preview: `${startIndex > 0 ? '...' : ''}${snippet}${snippet.length === 120 ? '...' : ''}`,
@@ -127,6 +122,9 @@ export function SearchSpotlight() {
     if (result.tabId) {
       setActiveTab(result.sessionId, result.tabId)
     }
+    if (result.messageId) {
+      setPendingScrollMessageId(result.messageId)
+    }
     setShowSearchPalette(false)
   }
 
@@ -139,27 +137,27 @@ export function SearchSpotlight() {
       <div className="spotlight-backdrop" onClick={() => setShowSearchPalette(false)} />
 
       <div className="spotlight-panel overflow-hidden">
-        <div className="border-b border-border/60 bg-background px-6 py-4">
+        <div className="border-b border-border/60 bg-background px-4 py-3.5">
           <div className="relative">
-            <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground/70">search</span>
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/70" strokeWidth={1.7} />
             <Input
               ref={inputRef}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search sessions, tabs, or messages"
-              className="h-11 border-border/60 bg-background/85 pl-9 pr-3 text-base focus-visible:ring-primary/40"
+              className="h-9 border-border/60 bg-background/85 pl-9 pr-3 text-sm focus-visible:ring-ring/40"
             />
           </div>
-          <p className="mt-3 text-sm text-muted-foreground/80">Tip: <kbd className="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs font-mono">⌘K</kbd> to toggle search from anywhere.</p>
+          <p className="mt-2.5 text-xs text-muted-foreground/80">Tip: <kbd className="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 text-[10px] font-mono">⌘K</kbd> to toggle search from anywhere.</p>
         </div>
 
-        <div className="max-h-80 overflow-y-auto">
+        <div className="max-h-80 overflow-y-auto scrollbar-thin">
           {query.trim().length === 0 ? (
-            <div className="px-6 py-12 text-center text-base text-muted-foreground/80">Start typing to search across conversations.</div>
+            <div className="px-6 py-10 text-center text-sm text-muted-foreground/80">Start typing to search across conversations.</div>
           ) : results.length === 0 && debouncedQuery === query ? (
-            <div className="px-6 py-12 text-center text-base text-muted-foreground/80">No matches yet. Try another keyword.</div>
+            <div className="px-6 py-10 text-center text-sm text-muted-foreground/80">No matches yet. Try another keyword.</div>
           ) : results.length === 0 ? (
-            <div className="px-6 py-12 text-center text-base text-muted-foreground/80">
+            <div className="px-6 py-10 text-center text-sm text-muted-foreground/80">
               <div className="flex items-center justify-center gap-2">
                 <div className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/50" />
                 <div className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/50" style={{ animationDelay: '0.1s' }} />
@@ -167,29 +165,28 @@ export function SearchSpotlight() {
               </div>
             </div>
           ) : (
-            <ul className="divide-y divide-border/60">
+            <ul className="divide-y divide-border/50">
               {results.map((result) => (
                 <li key={result.id}>
                   <button
                     type="button"
                     onClick={() => handleResultClick(result)}
-                    className="flex w-full items-start gap-3 px-6 py-3 text-left transition hover:bg-muted/40"
+                    className="flex w-full items-start gap-3 px-4 py-2.5 text-left transition hover:bg-muted/40"
                   >
-                    <span
-                      className={cn(
-                        'material-symbols-outlined mt-0.5 text-lg text-muted-foreground/80',
-                        result.type === 'session' && 'text-primary',
-                        result.type === 'tab' && 'text-blue-400',
-                        result.type === 'message' && 'text-emerald-400',
+                    <span className="mt-0.5 text-muted-foreground shrink-0">
+                      {result.type === 'session' ? (
+                        <Layers className="h-4 w-4 text-foreground" strokeWidth={1.7} />
+                      ) : result.type === 'tab' ? (
+                        <MessageSquare className="h-4 w-4 text-foreground/80" strokeWidth={1.7} />
+                      ) : (
+                        <FileText className="h-4 w-4 text-muted-foreground" strokeWidth={1.7} />
                       )}
-                    >
-                      {result.type === 'session' ? 'hub' : result.type === 'tab' ? 'tab' : 'article'}
                     </span>
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center justify-between gap-3">
-                        <p className="truncate text-base font-semibold text-foreground">{result.headline}</p>
+                        <p className="truncate text-sm font-medium text-foreground">{result.headline}</p>
                         {result.metadata && (
-                          <span className="text-[11px] uppercase tracking-widest text-muted-foreground/60">{result.metadata}</span>
+                          <span className="text-[10px] uppercase tracking-wider text-muted-foreground/60 shrink-0">{result.metadata}</span>
                         )}
                       </div>
                       {result.preview && <p className="max-h-12 overflow-hidden text-xs leading-relaxed text-muted-foreground/90">{result.preview}</p>}

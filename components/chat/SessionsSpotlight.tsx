@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { CheckCircle2, Pencil, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -28,21 +29,6 @@ export function SessionsSpotlight() {
   }, [showSessionPalette])
 
   useEffect(() => {
-    if (!showSessionPalette) {
-      return
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setShowSessionPalette(false)
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [setShowSessionPalette, showSessionPalette])
-
-  useEffect(() => {
     if (renamingSessionId && renameInputRef.current) {
       renameInputRef.current.focus()
       renameInputRef.current.select()
@@ -58,7 +44,15 @@ export function SessionsSpotlight() {
     return sessions.filter((session) => session.name.toLowerCase().includes(normalized))
   }, [query, sessions])
 
-  const nextSessionName = query.trim() || `Session ${sessions.length + 1}`
+  const defaultSessionName = useMemo(() => {
+    const existingNumbers = sessions.map((session) => {
+      const match = /^Session\s+(\d+)$/i.exec(session.name.trim())
+      return match ? Number(match[1]) : 0
+    })
+    return `Session ${Math.max(sessions.length, ...existingNumbers) + 1}`
+  }, [sessions])
+
+  const nextSessionName = query.trim() || defaultSessionName
 
   const handleFinishRename = () => {
     if (renamingSessionId && renameValue.trim()) {
@@ -84,29 +78,29 @@ export function SessionsSpotlight() {
       <div className="spotlight-backdrop" onClick={() => setShowSessionPalette(false)} />
 
       <div className="spotlight-panel overflow-hidden">
-        <div className="border-b border-border/60 bg-background px-6 py-4">
+        <div className="border-b border-border/60 bg-background px-5 py-4">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold uppercase tracking-wide text-foreground">Sessions</h2>
-              <p className="text-sm text-muted-foreground/80">Jump between sessions or create a fresh one.</p>
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-foreground">Sessions</h2>
+              <p className="text-xs text-muted-foreground/80">Jump between sessions or create a fresh one.</p>
             </div>
             <Button
               variant="ghost"
               size="icon"
               onClick={() => setShowSessionPalette(false)}
-              className="command-dial h-9 w-9 rounded-full text-muted-foreground hover:text-foreground"
+              className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground"
             >
-              <span className="material-symbols-outlined text-lg">close</span>
+              <X className="h-4 w-4" strokeWidth={1.7} />
             </Button>
           </div>
 
-          <div className="mt-4 flex gap-3">
+          <div className="mt-3 flex gap-2">
             <Input
               ref={inputRef}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Find a session or type a new name"
-              className="h-11 border-border/60 bg-background/85 text-base focus-visible:ring-primary/40"
+              className="h-9 border-border/60 bg-background/85 text-sm focus-visible:ring-ring/40"
             />
             <Button
               onClick={() => {
@@ -114,26 +108,27 @@ export function SessionsSpotlight() {
                 setActiveSession(id)
                 setShowSessionPalette(false)
               }}
-              className="h-11 px-4"
+              size="sm"
+              className="h-9 px-3.5 text-xs"
             >
               New Session
             </Button>
           </div>
         </div>
 
-        <div className="max-h-80 overflow-y-auto">
+        <div className="max-h-80 overflow-y-auto scrollbar-thin">
           {filteredSessions.length === 0 ? (
-            <div className="px-6 py-12 text-center text-base text-muted-foreground/80">
+            <div className="px-6 py-10 text-center text-sm text-muted-foreground/80">
               No session matches yet. Create <span className="font-medium text-foreground">{nextSessionName}</span>.
             </div>
           ) : (
-            <ul className="divide-y divide-border/60">
+            <ul className="divide-y divide-border/50">
               {filteredSessions.map((session) => (
                 <li key={session.id}>
                   <div
                     className={cn(
-                      'flex w-full items-center justify-between gap-3 px-6 py-4 text-left transition hover:bg-muted/40',
-                      session.id === activeSessionId && 'bg-primary/6',
+                      'flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-muted/40',
+                      session.id === activeSessionId && 'bg-secondary/40',
                     )}
                   >
                     {renamingSessionId === session.id ? (
@@ -147,13 +142,14 @@ export function SessionsSpotlight() {
                           if (e.key === 'Enter') {
                             handleFinishRename()
                           } else if (e.key === 'Escape') {
+                            e.preventDefault()
                             setRenamingSessionId(null)
                             setRenameValue('')
                           }
                           e.stopPropagation()
                         }}
                         onClick={(e) => e.stopPropagation()}
-                        className="flex-1 bg-background border border-border rounded px-2 py-1 text-base outline-none focus:ring-1 focus:ring-primary"
+                        className="flex-1 bg-background border border-border rounded-lg px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-ring/40"
                       />
                     ) : (
                       <button
@@ -164,8 +160,8 @@ export function SessionsSpotlight() {
                         }}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <p className="truncate text-base font-semibold text-foreground">{session.name}</p>
-                        <p className="mt-1 text-xs uppercase tracking-widest text-muted-foreground/60">
+                        <p className="truncate text-sm font-medium text-foreground">{session.name}</p>
+                        <p className="mt-0.5 text-[10px] uppercase tracking-wider text-muted-foreground/60">
                           {session.tabs.length} tab{session.tabs.length === 1 ? '' : 's'}
                         </p>
                       </button>
@@ -173,7 +169,7 @@ export function SessionsSpotlight() {
 
                     <div className="flex items-center gap-1 flex-shrink-0">
                       {session.id === activeSessionId && renamingSessionId !== session.id && (
-                        <span className="material-symbols-outlined text-primary mr-1">check_circle</span>
+                        <CheckCircle2 className="h-4 w-4 text-foreground mr-1" strokeWidth={1.7} />
                       )}
 
                       {/* Rename button */}
@@ -184,10 +180,10 @@ export function SessionsSpotlight() {
                             setRenamingSessionId(session.id)
                             setRenameValue(session.name)
                           }}
-                          className="h-7 w-7 flex items-center justify-center rounded text-muted-foreground/60 hover:text-foreground hover:bg-muted/50 transition-colors"
+                          className="h-7 w-7 flex items-center justify-center rounded-md text-muted-foreground/70 hover:text-foreground hover:bg-muted/60 transition-colors"
                           title="Rename session"
                         >
-                          <span className="material-symbols-outlined text-lg">edit</span>
+                          <Pencil className="h-3.5 w-3.5" strokeWidth={1.7} />
                         </button>
                       )}
 
@@ -197,10 +193,10 @@ export function SessionsSpotlight() {
                           e.stopPropagation()
                           setDeletingSessionId(session.id)
                         }}
-                        className="h-7 w-7 flex items-center justify-center rounded text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 transition-colors"
+                        className="h-7 w-7 flex items-center justify-center rounded-md text-muted-foreground/70 hover:text-destructive hover:bg-destructive/10 transition-colors"
                         title="Delete session"
                       >
-                        <span className="material-symbols-outlined text-lg">delete</span>
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                       </button>
                     </div>
                   </div>

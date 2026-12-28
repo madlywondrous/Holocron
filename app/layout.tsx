@@ -1,4 +1,4 @@
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import { Tomorrow } from 'next/font/google'
 import { ErrorBoundary } from '@/components/chat/ErrorBoundary'
 import { MainLayout } from '@/components/chat/MainLayout'
@@ -12,11 +12,16 @@ const tomorrow = Tomorrow({
   weight: ['400', '500', '600', '700'],
 })
 
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+}
+
 export const metadata: Metadata = {
   title: 'Holocron',
-  description: 'Lightweight Gemini chat with local sessions and streaming responses.',
+  description: 'Lightweight local-first chat client with streaming responses.',
   icons: {
-    icon: '/holocron-icon.png',
+    icon: '/holocron-icon.svg',
   },
 }
 

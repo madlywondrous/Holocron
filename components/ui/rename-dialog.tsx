@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import { Pencil } from 'lucide-react'
 import { Button } from './button'
 import { Input } from './input'
 
@@ -48,28 +49,28 @@ export function RenameDialog({
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-background/80 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
         onClick={onCancel}
       />
 
       {/* Dialog */}
       <div 
-        className="relative z-10 w-full max-w-md overflow-hidden rounded-xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200"
+        className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-border/70 bg-card p-5 shadow-2xl animate-in fade-in zoom-in-95 duration-150"
         role="dialog"
         aria-modal="true"
         aria-labelledby="rename-dialog-title"
       >
         <div className="flex flex-col gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center border bg-primary/10 text-primary border-primary/20">
-              <span className="material-symbols-outlined text-xl">edit</span>
+          <div className="flex items-center gap-2.5">
+            <div className="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center border bg-secondary text-foreground border-border">
+              <Pencil className="h-3.5 w-3.5" strokeWidth={1.7} />
             </div>
-            <h3 id="rename-dialog-title" className="text-lg font-semibold text-foreground">
+            <h3 id="rename-dialog-title" className="text-sm font-semibold text-foreground">
               {title}
             </h3>
           </div>
           
-          <div className="mt-1 mb-3">
+          <div>
             <Input
               ref={inputRef}
               value={value}
@@ -80,20 +81,22 @@ export function RenameDialog({
                   onConfirm(value)
                 }
               }}
-              className="w-full text-base font-medium bg-background"
+              className="w-full h-9 text-sm font-medium bg-background"
               placeholder="Enter new tab name"
             />
           </div>
 
-          <div className="flex flex-col-reverse sm:flex-row gap-3 justify-end">
+          <div className="flex flex-col-reverse sm:flex-row gap-2 justify-end">
             <Button
               variant="outline"
+              size="sm"
               onClick={onCancel}
               className="w-full sm:w-auto"
             >
               {cancelLabel}
             </Button>
             <Button
+              size="sm"
               onClick={() => onConfirm(value)}
               disabled={!value.trim()}
               className="w-full sm:w-auto"

@@ -564,40 +564,45 @@ def generate_conversation_title(
         prompt_parts.append(f"Assistant: {snippet_asst}")
     user_prompt = "\n".join(prompt_parts)
 
-    collected: List[str] = []
-    try:
-        for event_line in stream_chat_completion(
-            provider=provider,
-            model=model,
-            api_key=api_key,
-            base_url=base_url,
-            messages=[{"role": "user", "content": user_prompt}],
-            system_prompt=(
-                "Write a concise 3 to 5 word title summarizing this conversation in Title Case. "
-                "Output ONLY the title. No quotes, no punctuation, no markdown, no explanations."
-            ),
-            temperature=0.2,
-            max_tokens=28,
-            thinking_enabled=False,
-        ):
-            if not event_line.startswith("data:"):
-                continue
-            data_str = event_line[5:].strip()
-            if not data_str or data_str == "[DONE]":
-                continue
-            try:
-                evt = json.loads(data_str)
-            except Exception:
-                continue
-            if evt.get("type") == "text-delta" and isinstance(evt.get("text"), str):
-                collected.append(evt["text"])
-            elif evt.get("type") == "error":
-                return fallback
-    except Exception:
-        return fallback
+    def _attempt(disable_thinking: bool) -> Optional[str]:
+        collected: List[str] = []
+        try:
+            for event_line in stream_chat_completion(
+                provider=provider,
+                model=model,
+                api_key=api_key,
+                base_url=base_url,
+                messages=[{"role": "user", "content": user_prompt}],
+                system_prompt=(
+                    "Write a concise 3 to 5 word title summarizing this conversation in Title Case. "
+                    "Output ONLY the title. No quotes, no punctuation, no markdown, no explanations."
+                ),
+                temperature=0.2,
+                max_tokens=64,
+                thinking_enabled=False if disable_thinking else None,
+            ):
+                if not event_line.startswith("data:"):
+                    continue
+                data_str = event_line[5:].strip()
+                if not data_str or data_str == "[DONE]":
+                    continue
+                try:
+                    evt = json.loads(data_str)
+                except Exception:
+                    continue
+                if evt.get("type") == "text-delta" and isinstance(evt.get("text"), str):
+                    collected.append(evt["text"])
+                elif evt.get("type") == "error":
+                    return None
+        except Exception:
+            return None
+        candidate = _sanitize_title("".join(collected))
+        return candidate if len(candidate) >= 2 else None
 
-    title = _sanitize_title("".join(collected))
-    return title if len(title) >= 2 else fallback
+    title = _attempt(disable_thinking=True)
+    if title is None:
+        title = _attempt(disable_thinking=False)
+    return title if title is not None else fallback
 
 
 def stream_chat_completion(

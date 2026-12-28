@@ -280,7 +280,7 @@ export function useChat(sessionId: string, tabId: string) {
     prevStatusRef.current = status
 
     if (
-      prevStatus !== 'streaming' ||
+      (prevStatus !== 'streaming' && prevStatus !== 'submitted') ||
       status !== 'ready' ||
       autoTitleTriggeredRef.current ||
       !autoTitlePlaceholderRef.current
@@ -312,21 +312,12 @@ export function useChat(sessionId: string, tabId: string) {
     const titleApiKey = ep?.apiKey?.trim() || getKeyForProvider(titleProvider, keyStore)
     const titleBaseUrl = ep?.baseUrl?.trim() || preset?.baseUrl || ''
 
-    // Prefer a fast/lite model on the same endpoint when verified & available
-    const verifiedPool =
-      ep && Array.isArray(ep.verifiedModels) && ep.verifiedModels.length > 0
-        ? ep.verifiedModels
-        : (ep?.models ?? []).map((m) => m.id)
-    const fastModel =
-      verifiedPool.find((id) => /lite|mini|haiku|flash(?!.*thinking)/i.test(id)) ||
-      currentTab.model
-
     fetch('/api/title', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         provider: titleProvider,
-        model: fastModel,
+        model: currentTab.model,
         apiKey: titleApiKey,
         baseUrl: titleBaseUrl,
         userMessage: userText,

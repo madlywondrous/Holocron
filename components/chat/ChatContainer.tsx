@@ -401,17 +401,17 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
               />
             </div>
 
-            <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-2xl">
+            <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 max-w-2xl">
               {STARTER_SUGGESTIONS.map(({ Icon, text, prompt }, i) => (
                 <button
                   key={i}
                   type="button"
                   disabled={isLoading}
                   onClick={() => sendMessage(prompt)}
-                  className="flex flex-col items-center gap-2 rounded-xl border border-border/50 bg-background/80 p-3.5 text-muted-foreground backdrop-blur-md hover:border-border hover:bg-secondary/60 hover:text-foreground transition-all duration-200 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-background/80 px-3.5 py-1.5 text-xs font-medium text-muted-foreground backdrop-blur-md transition-colors hover:border-border hover:bg-secondary/70 hover:text-foreground disabled:opacity-50"
                 >
-                  <Icon className="h-4 w-4 opacity-80" strokeWidth={1.6} />
-                  <span className="text-xs font-medium">{text}</span>
+                  <Icon className="h-3.5 w-3.5 opacity-80" strokeWidth={1.6} />
+                  <span>{text}</span>
                 </button>
               ))}
             </div>

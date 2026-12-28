@@ -770,32 +770,16 @@ html:not(.dark) .hljs-builtin-name {
   animation: holocron-dot-breathe 1.35s var(--ease-holocron) infinite;
 }
 
-@keyframes holocron-stream-block-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 4px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
 @keyframes holocron-cursor-pulse {
   0%, 100% {
-    opacity: 0.9;
-    transform: scale(1);
+    opacity: 0.78;
   }
   50% {
-    opacity: 0.25;
-    transform: scale(0.75);
+    opacity: 0.2;
   }
 }
 
-.markdown-streaming > *:last-child {
-  animation: holocron-stream-block-in 240ms var(--ease-holocron) both;
-}
-
+/* Calm, rock-steady streaming caret — zero layout jump or block flicker */
 .markdown-streaming > p:last-of-type::after,
 .markdown-streaming > ul:last-of-type > li:last-child::after,
 .markdown-streaming > ol:last-of-type > li:last-child::after,
@@ -804,18 +788,16 @@ html:not(.dark) .hljs-builtin-name {
 .markdown-streaming > h3:last-child::after {
   content: '';
   display: inline-block;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   margin-left: 6px;
   border-radius: 9999px;
-  background-color: hsl(var(--foreground) / 0.8);
+  background-color: hsl(var(--foreground) / 0.75);
   vertical-align: middle;
-  transform-origin: center;
-  animation: holocron-cursor-pulse 1.05s var(--ease-holocron) infinite;
+  animation: holocron-cursor-pulse 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .markdown-streaming > *:last-child,
   .markdown-streaming > *::after {
     animation: none !important;
   }

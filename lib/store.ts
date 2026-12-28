@@ -71,6 +71,9 @@ function now() {
   return new Date().toISOString()
 }
 
+// Tracks the last payload synced with SQLite so rehydration never triggers a blind wipe/rewrite
+let lastSyncedSerialized = ''
+
 function resolvePreferredDefaultModel(): string {
   const keyState = useAPIKeyStore.getState()
   const endpoints = Array.isArray(keyState.endpoints) ? keyState.endpoints : []
@@ -266,14 +269,20 @@ export const useChatStore = create<ChatStore>()(
           const remoteSessions = Array.isArray(data.sessions)
             ? data.sessions.map(ensureSessionHasTab)
             : []
+          const remoteHasMessages = remoteSessions.some((s) =>
+            s.tabs.some((t) => t.messages.length > 0),
+          )
           const localSessions = get().sessions.map(ensureSessionHasTab)
           const localHasMessages = localSessions.some((s) =>
             s.tabs.some((t) => t.messages.length > 0),
           )
 
-          if (remoteSessions.length > 0) {
+          // Prefer whichever copy actually has conversation history; never let an empty
+          // fresh session overwrite an existing SQLite database.
+          if (remoteSessions.length > 0 && (remoteHasMessages || !localHasMessages)) {
             const currentActive = get().activeSessionId
             const hasActive = remoteSessions.some((s) => s.id === currentActive)
+            lastSyncedSerialized = JSON.stringify(remoteSessions)
             set({
               sessions: remoteSessions,
               activeSessionId: hasActive ? currentActive : remoteSessions[0].id,
@@ -283,12 +292,15 @@ export const useChatStore = create<ChatStore>()(
             return
           }
 
-          if (localHasMessages || localSessions.length > 0) {
+          if (localHasMessages) {
+            lastSyncedSerialized = JSON.stringify(localSessions)
             await fetch('/api/chats', {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ sessions: localSessions }),
             })
+          } else {
+            lastSyncedSerialized = JSON.stringify(localSessions)
           }
           set({ backendSynced: true })
         } catch {
@@ -508,17 +520,16 @@ export const useChatStore = create<ChatStore>()(
 // Debounced push of chat history changes to the Python SQLite backend
 if (typeof window !== 'undefined') {
   let syncTimer: ReturnType<typeof setTimeout> | null = null
-  let lastSerialized = ''
 
   useChatStore.subscribe((state, prevState) => {
     if (!state.backendSynced || state.sessions === prevState.sessions) {
       return
     }
     const serialized = JSON.stringify(state.sessions)
-    if (serialized === lastSerialized) {
+    if (serialized === lastSyncedSerialized) {
       return
     }
-    lastSerialized = serialized
+    lastSyncedSerialized = serialized
     if (syncTimer) clearTimeout(syncTimer)
     syncTimer = setTimeout(() => {
       void fetch('/api/chats', {

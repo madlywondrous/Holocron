@@ -47,7 +47,7 @@ export function TopBar() {
   }, [setShowSettings])
 
   return (
-    <header className="sticky top-0 z-30 border-b border-border/70 bg-background/90 backdrop-blur-xl">
+    <header className="sticky top-0 z-30 border-b border-border/40 bg-background/90 backdrop-blur-xl">
       <div className="flex h-11 items-center justify-between gap-3 px-2 sm:px-3">
         <div className="flex min-w-0 items-center gap-2">
           {isConfigured ? (
@@ -74,8 +74,14 @@ export function TopBar() {
 
           <span className="text-sm font-semibold text-border select-none">/</span>
 
-          <span className="truncate text-sm font-semibold uppercase tracking-[0.08em] text-foreground/85">
-            {isConfigured ? tabName.toUpperCase() : 'HOLOCRON'}
+          <span
+            className={
+              isConfigured
+                ? 'truncate text-[13px] font-medium text-foreground/90'
+                : 'truncate text-sm font-semibold uppercase tracking-[0.08em] text-foreground/85'
+            }
+          >
+            {isConfigured ? tabName : 'HOLOCRON'}
           </span>
         </div>
 

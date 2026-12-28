@@ -149,52 +149,64 @@ export async function POST(req: Request) {
         const decoder = new TextDecoder()
         let buffer = ''
 
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
-
-          for (const rawLine of lines) {
-            const line = rawLine.trim()
-            if (!line.startsWith('data:')) continue
-            const dataStr = line.slice(5).trim()
-            if (!dataStr || dataStr === '[DONE]') continue
-
-            let event: Record<string, unknown>
-            try {
-              event = JSON.parse(dataStr)
-            } catch {
-              continue
+        try {
+          while (true) {
+            if (req.signal.aborted) {
+              await reader.cancel().catch(() => {})
+              return
             }
+            const { done, value } = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, { stream: true })
+            const lines = buffer.split('\n')
+            buffer = lines.pop() ?? ''
 
-            if (event.type === 'reasoning-delta' && typeof event.text === 'string' && event.text) {
-              if (!reasoningStarted) {
-                reasoningStarted = true
-                writer.write({ type: 'reasoning-start', id: reasoningPartId })
+            for (const rawLine of lines) {
+              const line = rawLine.trim()
+              if (!line.startsWith('data:')) continue
+              const dataStr = line.slice(5).trim()
+              if (!dataStr || dataStr === '[DONE]') continue
+
+              let event: Record<string, unknown>
+              try {
+                event = JSON.parse(dataStr)
+              } catch {
+                continue
               }
-              writer.write({ type: 'reasoning-delta', id: reasoningPartId, delta: event.text })
-            } else if (event.type === 'text-delta' && typeof event.text === 'string' && event.text) {
-              if (reasoningStarted) {
-                reasoningStarted = false
-                writer.write({ type: 'reasoning-end', id: reasoningPartId })
+
+              if (event.type === 'reasoning-delta' && typeof event.text === 'string' && event.text) {
+                if (!reasoningStarted) {
+                  reasoningStarted = true
+                  writer.write({ type: 'reasoning-start', id: reasoningPartId })
+                }
+                writer.write({ type: 'reasoning-delta', id: reasoningPartId, delta: event.text })
+              } else if (event.type === 'text-delta' && typeof event.text === 'string' && event.text) {
+                if (reasoningStarted) {
+                  reasoningStarted = false
+                  writer.write({ type: 'reasoning-end', id: reasoningPartId })
+                }
+                if (!textStarted) {
+                  textStarted = true
+                  writer.write({ type: 'text-start', id: textPartId })
+                }
+                writer.write({ type: 'text-delta', id: textPartId, delta: event.text })
+              } else if (event.type === 'usage' && event.usage && typeof event.usage === 'object') {
+                const u = event.usage as Record<string, unknown>
+                if (typeof u.model === 'string' && u.model.trim()) {
+                  resolvedModel = u.model.trim()
+                }
+                finalUsage = u as unknown as ChatMessageUsage
+              } else if (event.type === 'error') {
+                throw new Error(typeof event.error === 'string' ? event.error : 'Python backend stream error.')
               }
-              if (!textStarted) {
-                textStarted = true
-                writer.write({ type: 'text-start', id: textPartId })
-              }
-              writer.write({ type: 'text-delta', id: textPartId, delta: event.text })
-            } else if (event.type === 'usage' && event.usage && typeof event.usage === 'object') {
-              const u = event.usage as Record<string, unknown>
-              if (typeof u.model === 'string' && u.model.trim()) {
-                resolvedModel = u.model.trim()
-              }
-              finalUsage = u as unknown as ChatMessageUsage
-            } else if (event.type === 'error') {
-              throw new Error(typeof event.error === 'string' ? event.error : 'Python backend stream error.')
             }
           }
+        } catch (err) {
+          if (req.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            await reader.cancel().catch(() => {})
+            return
+          }
+          throw err
         }
 
         if (reasoningStarted) writer.write({ type: 'reasoning-end', id: reasoningPartId })

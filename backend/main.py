@@ -9,6 +9,7 @@ always runs cleanly even in environments without third-party packages.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -21,6 +22,11 @@ from backend.chat_db import CHAT_STORE
 from backend.llm_engine import probe_model_access, stream_chat_completion, verify_endpoint_and_discover_models
 from backend.memory_rag import STORE
 from backend.server import prepare_chat_request, run_server
+
+try:
+    from backend.async_stream import async_stream_chat_completion
+except ImportError:
+    async_stream_chat_completion = None
 
 try:
     from fastapi import FastAPI, Request
@@ -88,6 +94,29 @@ try:
             return JSONResponse({"error": "Model ID is required."}, status_code=400)
         if not prepared["messages"]:
             return JSONResponse({"error": "At least one message is required."}, status_code=400)
+
+        if async_stream_chat_completion is not None:
+            async def _async_event_stream():
+                try:
+                    async for chunk in async_stream_chat_completion(
+                        **prepared,
+                        is_disconnected=request.is_disconnected,
+                    ):
+                        yield chunk
+                    if not await request.is_disconnected():
+                        yield "data: [DONE]\n\n"
+                except asyncio.CancelledError:
+                    return
+
+            return StreamingResponse(
+                _async_event_stream(),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache, no-transform",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no",
+                },
+            )
 
         def _event_stream():
             yield from stream_chat_completion(**prepared)

@@ -480,26 +480,26 @@ const ConversationPairCard = React.memo(function ConversationPairCard({
             )}
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             {!isLoading && userMessage && (
               <button
                 onClick={() => {
                   setEditValue(userText)
                   setIsEditing(true)
                 }}
-                className="flex h-8 w-8 items-center justify-center rounded border border-border/50 bg-card text-muted-foreground transition-all duration-200 hover:bg-muted/30 hover:text-foreground"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground/75 transition-colors hover:bg-muted/60 hover:text-foreground"
                 title="Edit prompt"
               >
-                <Pencil className="h-3.5 w-3.5" strokeWidth={1.7} />
+                <Pencil className="h-3.5 w-3.5" strokeWidth={1.6} />
               </button>
             )}
             <button
               onClick={handleRegenerateOrRetry}
               disabled={isLoading}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-border/50 bg-card text-muted-foreground transition-all duration-200 hover:bg-muted/30 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground/75 transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
               title={assistantMessage ? 'Regenerate response' : 'Retry prompt'}
             >
-              <RotateCw className="h-3.5 w-3.5" strokeWidth={1.7} />
+              <RotateCw className="h-3.5 w-3.5" strokeWidth={1.6} />
             </button>
             {assistantMessage && <CopyButton message={assistantMessage} />}
             <DeleteTurnButton messageIds={messageIds} onDeleteTurn={onDeleteTurn} />
@@ -780,10 +780,10 @@ const CopyButton = React.memo(function CopyButton({ message }: { message: ChatMe
   return (
     <button
       onClick={handleCopy}
-      className="flex h-8 w-8 items-center justify-center rounded-lg border border-border/50 bg-card text-muted-foreground transition-all duration-200 hover:bg-muted/30 hover:text-foreground"
+      className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground/75 transition-colors hover:bg-muted/60 hover:text-foreground"
       title="Copy message"
     >
-      <Copy className="h-3.5 w-3.5" strokeWidth={1.7} />
+      <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
     </button>
   )
 })
@@ -808,10 +808,10 @@ function DeleteTurnButton({
     <>
       <button
         onClick={() => setShowConfirm(true)}
-        className="flex h-8 w-8 items-center justify-center rounded-lg border border-border/50 bg-card text-muted-foreground transition-all duration-200 hover:bg-destructive/10 hover:text-destructive"
-        title="Delete turn"
+        className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground/75 transition-colors hover:bg-destructive/10 hover:text-destructive"
+        title="Delete message"
       >
-        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
       </button>
 
       {showConfirm && (

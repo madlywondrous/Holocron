@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useCallback } from 'react'
+import { useMemo, useCallback, useEffect, useState } from 'react'
 import {
   PanelLeft,
   PanelLeftClose,
@@ -21,6 +21,11 @@ export function TopBar() {
   const setShowSessionPalette = useChatStore((s) => s.setShowSessionPalette)
   const setShowSettings = useChatStore((s) => s.setShowSettings)
   const isConfigured = useAPIKeyStore(hasConfiguredProvider)
+  const [isTauri, setIsTauri] = useState(false)
+
+  useEffect(() => {
+    setIsTauri(typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window)
+  }, [])
 
   const activeSession = useMemo(
     () => sessions.find((session) => session.id === activeSessionId),
@@ -47,8 +52,16 @@ export function TopBar() {
   }, [setShowSettings])
 
   return (
-    <header className="sticky top-0 z-30 border-b border-border/40 bg-background/90 backdrop-blur-xl">
-      <div className="flex h-11 items-center justify-between gap-3 px-2 sm:px-3">
+    <header
+      data-tauri-drag-region
+      className="sticky top-0 z-30 border-b border-border/40 bg-background/90 backdrop-blur-xl select-none"
+    >
+      <div
+        data-tauri-drag-region
+        className={`flex items-center justify-between gap-2.5 px-2 sm:px-3 ${
+          isTauri ? 'h-[38px] pl-[88px] sm:pl-[88px]' : 'h-11'
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2">
           {isConfigured ? (
             <Button
@@ -59,7 +72,7 @@ export function TopBar() {
               aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
-              <HolocronLogo className="h-[20px] w-[20px] text-foreground/90 group-hover:hidden transition-opacity" />
+              <HolocronLogo className={`${isTauri ? 'h-[20px] w-[20px]' : 'h-[20px] w-[20px]'} text-foreground/90 group-hover:hidden transition-opacity`} />
               {sidebarCollapsed ? (
                 <PanelLeft className="h-4 w-4 hidden group-hover:block" strokeWidth={1.7} />
               ) : (
@@ -72,13 +85,13 @@ export function TopBar() {
             </div>
           )}
 
-          <span className="text-sm font-semibold text-border select-none">/</span>
+          <span className="text-[15px] font-semibold text-border select-none">/</span>
 
           <span
             className={
               isConfigured
-                ? 'truncate text-[13px] font-medium text-foreground/90'
-                : 'truncate text-sm font-semibold uppercase tracking-[0.08em] text-foreground/85'
+                ? 'truncate text-[14px] font-medium text-foreground/90'
+                : 'truncate text-[15px] font-semibold uppercase tracking-[0.08em] text-foreground/85'
             }
           >
             {isConfigured ? tabName : 'HOLOCRON'}
@@ -91,7 +104,9 @@ export function TopBar() {
               <button
                 type="button"
                 onClick={handleOpenSearch}
-                className="flex h-7 w-40 sm:w-52 items-center gap-2 rounded-md border border-border/60 bg-secondary/70 px-2.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                className={`flex w-40 sm:w-52 items-center gap-2 rounded-md border border-border/60 bg-secondary/70 px-2.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors ${
+                  isTauri ? 'h-6 text-[11px]' : 'h-7'
+                }`}
                 title="Search (⌘K)"
                 aria-label="Search"
               >
@@ -107,7 +122,9 @@ export function TopBar() {
               variant="ghost"
               size="icon"
               onClick={handleOpenSettings}
-              className="h-8 w-8 text-muted-foreground hover:text-foreground transition-colors"
+              className={`text-muted-foreground hover:text-foreground transition-colors ${
+                isTauri ? 'h-7 w-7' : 'h-8 w-8'
+              }`}
               aria-label="Open settings"
               title="Settings"
             >

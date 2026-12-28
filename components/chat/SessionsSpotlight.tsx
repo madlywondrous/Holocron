@@ -77,7 +77,7 @@ export function SessionsSpotlight() {
     <div className="spotlight-overlay">
       <div className="spotlight-backdrop" onClick={() => setShowSessionPalette(false)} />
 
-      <div className="spotlight-panel overflow-hidden">
+      <div className="spotlight-panel overflow-hidden rounded-2xl border-border/70 bg-background/95 backdrop-blur-xl">
         <div className="border-b border-border/60 bg-background px-5 py-4">
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -122,13 +122,13 @@ export function SessionsSpotlight() {
               No session matches yet. Create <span className="font-medium text-foreground">{nextSessionName}</span>.
             </div>
           ) : (
-            <ul className="divide-y divide-border/50">
+            <ul className="p-1.5 space-y-0.5">
               {filteredSessions.map((session) => (
                 <li key={session.id}>
                   <div
                     className={cn(
-                      'flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition hover:bg-muted/40',
-                      session.id === activeSessionId && 'bg-secondary/40',
+                      'flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors hover:bg-muted/50',
+                      session.id === activeSessionId && 'bg-secondary/70',
                     )}
                   >
                     {renamingSessionId === session.id ? (

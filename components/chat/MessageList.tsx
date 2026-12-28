@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  FileText,
   Loader2,
   Pencil,
   RotateCw,
@@ -328,12 +329,53 @@ const ConversationPairCard = React.memo(function ConversationPairCard({
   }
 
   const usage = assistantMessage?.metadata?.usage
+  const userAttachments = React.useMemo(() => {
+    if (!userMessage || !Array.isArray(userMessage.parts)) return []
+    return userMessage.parts.filter(
+      (p): p is { type: 'file'; mediaType: string; url: string; filename?: string } =>
+        p.type === 'file' && typeof p.url === 'string' && p.url.length > 0,
+    )
+  }, [userMessage])
 
   return (
     <div id={conversationId ? `message-${conversationId}` : undefined} className="animate-in slide-in-from-bottom-4 fade-in duration-300">
       <div className="rounded-lg border border-border/40 bg-card px-4 py-3 shadow-sm">
         {userMessage && (
           <div className="mb-2.5 group relative">
+            {userAttachments.length > 0 && (
+              <div className="mb-2.5 flex flex-wrap items-start gap-2">
+                {userAttachments.map((att, idx) => {
+                  const isImage = att.mediaType?.startsWith('image/')
+                  if (isImage) {
+                    return (
+                      <a
+                        key={`${att.filename ?? 'img'}-${idx}`}
+                        href={att.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block overflow-hidden rounded-xl border border-border/60 bg-muted/20"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={att.url}
+                          alt={att.filename || 'Attached image'}
+                          className="max-h-56 w-auto object-contain"
+                        />
+                      </a>
+                    )
+                  }
+                  return (
+                    <div
+                      key={`${att.filename ?? 'file'}-${idx}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1 text-xs text-muted-foreground"
+                    >
+                      <FileText className="h-3.5 w-3.5" strokeWidth={1.6} />
+                      <span className="max-w-[200px] truncate">{att.filename || 'Attachment'}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
             {isEditing ? (
               <div className="space-y-3">
                 <textarea
@@ -410,6 +452,10 @@ const ConversationPairCard = React.memo(function ConversationPairCard({
               <MarkdownRenderer content={answerText} />
             ) : isLoading ? (
               <LoadingState />
+            ) : !thinkingText ? (
+              <p className="text-xs italic text-muted-foreground">
+                No response text was returned. Try regenerating or switching models.
+              </p>
             ) : null
           ) : isLoading ? (
             <LoadingState />
@@ -764,8 +810,8 @@ function DeleteTurnButton({
 
       {showConfirm && (
         <ConfirmDialog
-          title="Delete Turn"
-          message="Delete this prompt and response from the current tab?"
+          title="Delete message?"
+          message="Removes this prompt and reply."
           confirmLabel="Delete"
           cancelLabel="Cancel"
           variant="danger"

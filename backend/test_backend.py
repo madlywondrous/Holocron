@@ -147,6 +147,51 @@ class TestMemoryAndRAG(unittest.TestCase):
         self.assertEqual(prepared["max_tokens"], 1024)
         self.assertFalse(prepared["thinking_enabled"])
 
+    def test_prepare_chat_request_attachments_and_vision(self) -> None:
+        import base64
+        from backend.llm_engine import _merge_consecutive_roles
+        from backend.server import prepare_chat_request
+
+        png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode("ascii")
+        txt_b64 = base64.b64encode(b"print('hello world')").decode("ascii")
+        prepared = prepare_chat_request({
+            "model": "gpt-4o-mini",
+            "messages": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"type": "text", "text": "Inspect these"},
+                        {
+                            "type": "file",
+                            "mediaType": "image/png",
+                            "filename": "shot.png",
+                            "url": f"data:image/png;base64,{png_b64}",
+                        },
+                        {
+                            "type": "file",
+                            "mediaType": "text/x-python",
+                            "filename": "demo.py",
+                            "url": f"data:text/x-python;base64,{txt_b64}",
+                        },
+                    ],
+                }
+            ],
+        })
+        self.assertEqual(len(prepared["messages"]), 1)
+        msg = prepared["messages"][0]
+        self.assertIn("Inspect these", msg["content"])
+        self.assertIn("[Attached file: demo.py]", msg["content"])
+        self.assertIn("print('hello world')", msg["content"])
+        self.assertEqual(len(msg.get("images", [])), 1)
+        self.assertEqual(msg["images"][0]["mediaType"], "image/png")
+
+        merged = _merge_consecutive_roles([
+            {"role": "user", "content": "First", "images": msg["images"]},
+            {"role": "user", "content": "Second"},
+        ])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(len(merged[0].get("images", [])), 1)
+
 
 class TestChatHistoryDB(unittest.TestCase):
     def setUp(self) -> None:

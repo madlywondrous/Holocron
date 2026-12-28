@@ -43,21 +43,33 @@ from backend.models_catalog import (
 )
 
 
-def _merge_consecutive_roles(messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
+def _merge_consecutive_roles(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Ensure strict user/assistant alternation for providers like Google Gemini and Anthropic
-    that reject consecutive messages with the same role.
+    that reject consecutive messages with the same role. Preserves attached images & PDFs.
     """
-    merged: List[Dict[str, str]] = []
+    merged: List[Dict[str, Any]] = []
     for msg in messages:
         role = msg.get("role", "user")
         content = (msg.get("content") or "").strip()
-        if not content:
+        images = msg.get("images") if isinstance(msg.get("images"), list) else []
+        documents = msg.get("documents") if isinstance(msg.get("documents"), list) else []
+        if not content and not images and not documents:
             continue
         if merged and merged[-1]["role"] == role:
-            merged[-1]["content"] += "\n\n" + content
+            if content:
+                merged[-1]["content"] = (merged[-1]["content"] + "\n\n" + content).strip()
+            if images:
+                merged[-1].setdefault("images", []).extend(images)
+            if documents:
+                merged[-1].setdefault("documents", []).extend(documents)
         else:
-            merged.append({"role": role, "content": content})
+            entry: Dict[str, Any] = {"role": role, "content": content}
+            if images:
+                entry["images"] = list(images)
+            if documents:
+                entry["documents"] = list(documents)
+            merged.append(entry)
     return merged
 
 
@@ -732,7 +744,28 @@ def _stream_google_gemini(
     contents = []
     for m in merged_msgs:
         gemini_role = "model" if m["role"] == "assistant" else "user"
-        contents.append({"role": gemini_role, "parts": [{"text": m["content"]}]})
+        parts: List[Dict[str, Any]] = []
+        for img in m.get("images") or []:
+            if isinstance(img, dict) and img.get("data") and img.get("mediaType"):
+                parts.append({
+                    "inlineData": {
+                        "mimeType": img["mediaType"],
+                        "data": img["data"],
+                    }
+                })
+        for doc in m.get("documents") or []:
+            if isinstance(doc, dict) and doc.get("data") and doc.get("mediaType"):
+                parts.append({
+                    "inlineData": {
+                        "mimeType": doc["mediaType"],
+                        "data": doc["data"],
+                    }
+                })
+        if m.get("content"):
+            parts.append({"text": m["content"]})
+        if not parts:
+            continue
+        contents.append({"role": gemini_role, "parts": parts})
 
     if not contents:
         contents = [{"role": "user", "parts": [{"text": "Hello"}]}]
@@ -816,6 +849,8 @@ def _stream_google_gemini(
         yield {"type": "error", "error": f"Gemini connection error: {err_str[:200]}"}
         return
 
+    emitted_any_text = False
+    last_finish_reason = ""
     try:
         with resp:
             for raw_line in resp:
@@ -831,10 +866,14 @@ def _stream_google_gemini(
                     continue
 
                 for cand in chunk.get("candidates") or []:
+                    fr = cand.get("finishReason")
+                    if isinstance(fr, str) and fr:
+                        last_finish_reason = fr
                     content_obj = cand.get("content") or {}
                     for part in content_obj.get("parts") or []:
                         text = part.get("text")
                         if isinstance(text, str) and text:
+                            emitted_any_text = True
                             if part.get("thought") is True:
                                 yield {"type": "reasoning-delta", "text": text}
                             else:
@@ -851,6 +890,11 @@ def _stream_google_gemini(
                         "outputTokens": int(out_tok) if isinstance(out_tok, int) else 0,
                         "reasoningTokens": int(thought_tok) if isinstance(thought_tok, int) else 0,
                     }
+        if not emitted_any_text and last_finish_reason:
+            yield {
+                "type": "text-delta",
+                "text": f"*(Gemini returned no text — finish reason: `{last_finish_reason}`. Try regenerating or switching models.)*",
+            }
     except Exception as e:
         yield {"type": "error", "error": f"Gemini stream interrupted: {str(e)[:200]}"}
 
@@ -873,10 +917,43 @@ def _stream_anthropic(
     if merged_msgs and merged_msgs[0]["role"] != "user":
         merged_msgs.insert(0, {"role": "user", "content": "Continue."})
 
+    anthropic_msgs: List[Dict[str, Any]] = []
+    for m in merged_msgs:
+        imgs = m.get("images") or []
+        docs = m.get("documents") or []
+        if imgs or docs:
+            blocks: List[Dict[str, Any]] = [
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": img["mediaType"],
+                        "data": img["data"],
+                    },
+                }
+                for img in imgs
+                if isinstance(img, dict) and img.get("data") and img.get("mediaType")
+            ]
+            for doc in docs:
+                if isinstance(doc, dict) and doc.get("data") and doc.get("mediaType"):
+                    blocks.append({
+                        "type": "document",
+                        "source": {
+                            "type": "base64",
+                            "media_type": doc["mediaType"],
+                            "data": doc["data"],
+                        },
+                    })
+            if m.get("content"):
+                blocks.append({"type": "text", "text": m["content"]})
+            anthropic_msgs.append({"role": m["role"], "content": blocks})
+        else:
+            anthropic_msgs.append({"role": m["role"], "content": m.get("content") or ""})
+
     payload: Dict[str, Any] = {
         "model": model_id,
         "max_tokens": max_tokens if max_tokens is not None else 8192,
-        "messages": merged_msgs,
+        "messages": anthropic_msgs,
         "stream": True,
     }
     if temperature is not None:
@@ -985,7 +1062,42 @@ def _stream_openai_compatible(
     Stream from OpenAI or any OpenAI-compatible endpoint.
     """
     target_url = _resolve_openai_chat_url(provider, base_url)
-    full_messages = [{"role": "system", "content": system_prompt}, *messages]
+    formatted_messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    for m in messages:
+        imgs = m.get("images") or []
+        docs = m.get("documents") or []
+        text_content = m.get("content") or ""
+        if docs:
+            doc_notes = []
+            for doc in docs:
+                if not isinstance(doc, dict):
+                    continue
+                fname = doc.get("filename") or "document.pdf"
+                fallback = (doc.get("textFallback") or "").strip()
+                if fallback:
+                    doc_notes.append(f"[Attached PDF: {fname}]\n{fallback}")
+                else:
+                    doc_notes.append(
+                        f"[Attached PDF: {fname} — native PDF vision isn't supported on this endpoint; install pypdf in the Python backend for text extraction.]"
+                    )
+            if doc_notes:
+                text_content = "\n\n".join([text_content.strip(), *doc_notes]).strip()
+        if imgs:
+            blocks: List[Dict[str, Any]] = []
+            if text_content:
+                blocks.append({"type": "text", "text": text_content})
+            for img in imgs:
+                if isinstance(img, dict) and img.get("data") and img.get("mediaType"):
+                    blocks.append({
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{img['mediaType']};base64,{img['data']}",
+                        },
+                    })
+            formatted_messages.append({"role": m["role"], "content": blocks})
+        else:
+            formatted_messages.append({"role": m["role"], "content": text_content})
+    full_messages = formatted_messages
 
     headers: Dict[str, str] = {
         "Content-Type": "application/json",

@@ -9,14 +9,16 @@ while `backend/main.py` also exposes a FastAPI ASGI application if FastAPI/Uvico
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
 import sys
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote_to_bytes, urlparse
 
 # Ensure project root is on sys.path when invoked as `python3 backend/server.py`
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -31,6 +33,48 @@ from backend.memory_rag import (
     extract_candidate_facts,
 )
 from backend.models_catalog import detect_provider_for_model
+
+
+MAX_ATTACHMENT_TEXT_CHARS = 30_000
+
+
+def _parse_data_url(url: str) -> tuple[str, bytes]:
+    """Parse a data:<mime>[;base64],<payload> URL into (media_type, raw_bytes)."""
+    match = re.match(r"^data:([^;,]+)?(;base64)?,(.*)$", url, re.DOTALL)
+    if not match:
+        return "", b""
+    media_type = (match.group(1) or "application/octet-stream").strip().lower()
+    is_base64 = bool(match.group(2))
+    payload = match.group(3) or ""
+    try:
+        raw = base64.b64decode(payload) if is_base64 else unquote_to_bytes(payload)
+    except Exception:
+        return media_type, b""
+    return media_type, raw
+
+
+def _extract_document_text(raw: bytes, media_type: str, filename: str) -> str:
+    """Extract readable text from uploaded text/code/PDF files (best-effort without mandatory deps)."""
+    if not raw:
+        return ""
+    lower_name = (filename or "").lower()
+    if media_type == "application/pdf" or lower_name.endswith(".pdf"):
+        for mod_name in ("pypdf", "PyPDF2"):
+            try:
+                mod = __import__(mod_name)
+                import io
+                reader = mod.PdfReader(io.BytesIO(raw))
+                pages = [p.extract_text() or "" for p in reader.pages[:40]]
+                text = "\n\n".join(p.strip() for p in pages if p.strip())
+                if text:
+                    return text[:MAX_ATTACHMENT_TEXT_CHARS]
+            except Exception:
+                continue
+        return "[PDF attached — install pypdf in the Python backend to enable automatic PDF text extraction.]"
+    try:
+        return raw.decode("utf-8", errors="replace")[:MAX_ATTACHMENT_TEXT_CHARS]
+    except Exception:
+        return ""
 
 
 def prepare_chat_request(body: Dict[str, Any]) -> Dict[str, Any]:
@@ -73,26 +117,62 @@ def prepare_chat_request(body: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(raw_messages, list):
         raw_messages = []
 
-    normalized_messages: List[Dict[str, str]] = []
+    normalized_messages: List[Dict[str, Any]] = []
     for m in raw_messages[-200:]:
         if not isinstance(m, dict):
             continue
         role = str(m.get("role") or "user").lower()
         if role not in ("user", "assistant", "system"):
             continue
+        images: List[Dict[str, str]] = []
+        documents: List[Dict[str, str]] = []
+        extra_text_blocks: List[str] = []
         content = m.get("content")
         if not isinstance(content, str):
             parts = m.get("parts")
+            text_chunks: List[str] = []
             if isinstance(parts, list):
-                content = "".join(
-                    str(p.get("text") or "")
-                    for p in parts
-                    if isinstance(p, dict) and p.get("type") == "text"
-                )
-            else:
-                content = ""
-        if content.strip():
-            normalized_messages.append({"role": role, "content": content.strip()})
+                for p in parts:
+                    if not isinstance(p, dict):
+                        continue
+                    ptype = p.get("type")
+                    if ptype == "text":
+                        text_chunks.append(str(p.get("text") or ""))
+                    elif ptype == "file" and isinstance(p.get("url"), str):
+                        url = p["url"]
+                        media_type = str(p.get("mediaType") or "").lower()
+                        filename = str(p.get("filename") or "attachment")
+                        if url.startswith("data:"):
+                            parsed_mime, raw_bytes = _parse_data_url(url)
+                            effective_mime = media_type or parsed_mime
+                            if effective_mime.startswith("image/") and raw_bytes:
+                                images.append({
+                                    "mediaType": effective_mime,
+                                    "data": base64.b64encode(raw_bytes).decode("ascii"),
+                                    "filename": filename,
+                                })
+                            elif (effective_mime == "application/pdf" or filename.lower().endswith(".pdf")) and raw_bytes:
+                                doc_text = _extract_document_text(raw_bytes, "application/pdf", filename)
+                                documents.append({
+                                    "mediaType": "application/pdf",
+                                    "data": base64.b64encode(raw_bytes).decode("ascii"),
+                                    "filename": filename,
+                                    "textFallback": doc_text if not doc_text.startswith("[PDF attached") else "",
+                                })
+                            elif raw_bytes:
+                                doc_text = _extract_document_text(raw_bytes, effective_mime, filename)
+                                if doc_text.strip():
+                                    extra_text_blocks.append(f"[Attached file: {filename}]\n{doc_text.strip()}")
+            content = "".join(text_chunks)
+        if extra_text_blocks:
+            content = "\n\n".join([content.strip(), *extra_text_blocks]).strip()
+        if content.strip() or images or documents:
+            entry: Dict[str, Any] = {"role": role, "content": content.strip()}
+            if images:
+                entry["images"] = images
+            if documents:
+                entry["documents"] = documents
+            normalized_messages.append(entry)
 
     client_memories = body.get("memories")
     if isinstance(client_memories, list) and client_memories:

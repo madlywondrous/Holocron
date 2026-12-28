@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useChat as useVercelChat } from '@ai-sdk/react'
 import { DefaultChatTransport } from 'ai'
-import { getMessageText, type ChatMessage } from '@/lib/chat'
+import { getMessageText, type ChatAttachment, type ChatMessage } from '@/lib/chat'
 import {
   DEFAULT_MODEL,
   getDefaultModelForProvider,
@@ -535,8 +535,11 @@ export function useChat(sessionId: string, tabId: string) {
   }, [sessionId, tabId])
 
   const sendMessage = useCallback(
-    async (content: string) => {
+    async (content: string, attachments?: ChatAttachment[]) => {
       if (!tab) return
+      const hasAttachments = Array.isArray(attachments) && attachments.length > 0
+      const trimmedContent = content.trim()
+      if (!trimmedContent && !hasAttachments) return
 
       let effectiveModel = tab.model
       if (models.length > 0 && !models.some((m) => m.id === effectiveModel)) {
@@ -555,19 +558,22 @@ export function useChat(sessionId: string, tabId: string) {
       clearError?.()
 
       const memState = useMemoryStore.getState()
-      const inlineCmd = parseInlineMemoryCommand(content)
-      if (inlineCmd.isCommand && inlineCmd.extractedText) {
-        memState.addMemory(inlineCmd.extractedText)
-      } else if (memState.memoryEnabled) {
-        const autoFacts = extractCandidateFactsFromText(content)
-        for (const fact of autoFacts) {
-          memState.addMemory(fact.text, fact.category, 'auto')
+      if (trimmedContent) {
+        const inlineCmd = parseInlineMemoryCommand(trimmedContent)
+        if (inlineCmd.isCommand && inlineCmd.extractedText) {
+          memState.addMemory(inlineCmd.extractedText)
+        } else if (memState.memoryEnabled) {
+          const autoFacts = extractCandidateFactsFromText(trimmedContent)
+          for (const fact of autoFacts) {
+            memState.addMemory(fact.text, fact.category, 'auto')
+          }
         }
       }
 
       if (tab.name === 'New Tab' && messages.length === 0) {
-        const preview = content.trim().slice(0, 30)
-        renameTab(sessionId, tabId, preview + (content.trim().length > 30 ? '...' : ''))
+        const labelSource = trimmedContent || attachments?.[0]?.filename || 'New Chat'
+        const preview = labelSource.slice(0, 30)
+        renameTab(sessionId, tabId, preview + (labelSource.length > 30 ? '...' : ''))
       }
 
       useAPIKeyStore.getState().recordModelUsage(effectiveModel)
@@ -583,8 +589,18 @@ export function useChat(sessionId: string, tabId: string) {
         }
       }
 
+      const files = hasAttachments
+        ? attachments!.map((att) => ({
+            type: 'file' as const,
+            mediaType: att.mediaType,
+            filename: att.filename,
+            url: att.url,
+          }))
+        : undefined
+
       await sendChatMessage({
-        text: content,
+        text: trimmedContent || (hasAttachments ? 'Analyze the attached file(s).' : ''),
+        ...(files ? { files } : {}),
         metadata: {
           createdAt: new Date().toISOString(),
         },

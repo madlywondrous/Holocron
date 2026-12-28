@@ -18,6 +18,14 @@ export interface ChatMessageUsage {
   wasCompacted?: boolean
 }
 
+export interface ChatAttachment {
+  id: string
+  filename: string
+  mediaType: string
+  url: string
+  size?: number
+}
+
 export interface ChatMessageMetadata {
   createdAt?: string
   model?: string

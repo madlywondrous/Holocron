@@ -1,6 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Check, ChevronDown, RotateCcw, Search, Settings2, Square, Star } from 'lucide-react'
+import {
+  ArrowUp,
+  BookOpen,
+  Brain,
+  Check,
+  ChevronDown,
+  FileText,
+  Folder,
+  Image as ImageIcon,
+  Paperclip,
+  Plus,
+  RotateCcw,
+  Search,
+  Settings2,
+  Square,
+  Star,
+  X,
+} from 'lucide-react'
 import { HolocronLogo } from '@/components/ui/holocron-logo'
+import type { ChatAttachment } from '@/lib/chat'
 import {
   formatContextWindow,
   getModelInfo,
@@ -15,8 +33,19 @@ import { useMemoryStore } from '@/lib/memory-store'
 import { useChatStore, type ChatTabSettings } from '@/lib/store'
 import { cn } from '@/lib/utils'
 
+const MAX_ATTACHMENTS = 5
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_DOC_BYTES = 2 * 1024 * 1024
+
+function formatFileSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 interface MessageInputProps {
-  onSendMessage: (message: string) => void
+  onSendMessage: (message: string, attachments?: ChatAttachment[]) => void
   onModelChange?: (model: string) => void
   onUpdateSettings?: (settings: ChatTabSettings) => void
   tabSettings?: ChatTabSettings
@@ -43,12 +72,21 @@ export const MessageInput = React.memo(function MessageInput({
   floating = false,
 }: MessageInputProps) {
   const [inputValue, setInputValue] = useState('')
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([])
+  const [attachmentError, setAttachmentError] = useState<string | null>(null)
+  const [isDragging, setIsDragging] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [controlsOpen, setControlsOpen] = useState(false)
+  const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [pickerFilter, setPickerFilter] = useState<string>('all')
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const folderInputRef = useRef<HTMLInputElement>(null)
+  const dragCounterRef = useRef(0)
+  const contextMenuRef = useRef<HTMLDivElement>(null)
   const pickerRef = useRef<HTMLDivElement>(null)
   const controlsRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -62,19 +100,67 @@ export const MessageInput = React.memo(function MessageInput({
   const toggleFavoriteModel = useAPIKeyStore((s) => s.toggleFavoriteModel)
 
   const memoryEnabled = useMemoryStore((s) => s.memoryEnabled)
+  const setMemoryEnabled = useMemoryStore((s) => s.setMemoryEnabled)
   const ragEnabled = useMemoryStore((s) => s.ragEnabled)
   const rawMemories = useMemoryStore((s) => s.memories)
   const rawRagDocs = useMemoryStore((s) => s.ragDocuments)
   const memoryCount = Array.isArray(rawMemories) ? rawMemories.length : 0
   const ragDocCount = Array.isArray(rawRagDocs) ? rawRagDocs.length : 0
 
-  const submit = () => {
-    if (!inputValue.trim() || isLoading) {
+  const addFiles = (fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList)
+    if (incoming.length === 0) return
+    setAttachmentError(null)
+
+    const remainingSlots = MAX_ATTACHMENTS - attachments.length
+    if (remainingSlots <= 0) {
+      setAttachmentError(`Up to ${MAX_ATTACHMENTS} attachments per message.`)
       return
     }
 
-    onSendMessage(inputValue.trim())
+    for (const file of incoming.slice(0, remainingSlots)) {
+      const isImage = file.type.startsWith('image/')
+      const limit = isImage ? MAX_IMAGE_BYTES : MAX_DOC_BYTES
+      if (file.size > limit) {
+        setAttachmentError(
+          `${file.name} exceeds ${isImage ? '5 MB' : '2 MB'} limit.`,
+        )
+        continue
+      }
+
+      const reader = new FileReader()
+      reader.onload = () => {
+        if (typeof reader.result !== 'string') return
+        const fallbackMime = file.name.toLowerCase().endsWith('.pdf')
+          ? 'application/pdf'
+          : 'text/plain'
+        setAttachments((prev) => {
+          if (prev.length >= MAX_ATTACHMENTS) return prev
+          return [
+            ...prev,
+            {
+              id: crypto.randomUUID(),
+              filename: file.name || (isImage ? 'pasted-image.png' : 'attachment.txt'),
+              mediaType: file.type || fallbackMime,
+              url: reader.result as string,
+              size: file.size,
+            },
+          ]
+        })
+      }
+      reader.readAsDataURL(file)
+    }
+  }
+
+  const submit = () => {
+    if ((!inputValue.trim() && attachments.length === 0) || isLoading) {
+      return
+    }
+
+    onSendMessage(inputValue.trim(), attachments.length > 0 ? attachments : undefined)
     setInputValue('')
+    setAttachments([])
+    setAttachmentError(null)
   }
 
   useEffect(() => {
@@ -95,11 +181,14 @@ export const MessageInput = React.memo(function MessageInput({
     }
   }, [centered])
 
-  // Close Model Picker / Controls popovers on outside click or Escape
+  // Close Add Context / Model Picker / Controls popovers on outside click or Escape
   useEffect(() => {
-    if (!pickerOpen && !controlsOpen) return
+    if (!pickerOpen && !controlsOpen && !contextMenuOpen) return
 
     const handleClickOutside = (event: MouseEvent) => {
+      if (contextMenuOpen && contextMenuRef.current && !contextMenuRef.current.contains(event.target as Node)) {
+        setContextMenuOpen(false)
+      }
       if (pickerOpen && pickerRef.current && !pickerRef.current.contains(event.target as Node)) {
         setPickerOpen(false)
       }
@@ -110,6 +199,7 @@ export const MessageInput = React.memo(function MessageInput({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation()
+        setContextMenuOpen(false)
         setPickerOpen(false)
         setControlsOpen(false)
       }
@@ -125,7 +215,7 @@ export const MessageInput = React.memo(function MessageInput({
       document.removeEventListener('mousedown', handleClickOutside)
       window.removeEventListener('keydown', handleKeyDown, true)
     }
-  }, [pickerOpen, controlsOpen])
+  }, [pickerOpen, controlsOpen, contextMenuOpen])
 
   const hasCustomControls = Boolean(
     tabSettings?.systemPrompt?.trim() ||
@@ -184,10 +274,6 @@ export const MessageInput = React.memo(function MessageInput({
     setSearchQuery('')
   }
 
-  const activeContextParts: string[] = []
-  if (memoryEnabled && memoryCount > 0) activeContextParts.push(`${memoryCount} mem`)
-  if (ragEnabled && ragDocCount > 0) activeContextParts.push(`${ragDocCount} doc`)
-
   return (
     <form
       onSubmit={(event) => {
@@ -197,15 +283,110 @@ export const MessageInput = React.memo(function MessageInput({
       className="w-full"
     >
       <div
+        onDragEnter={(event) => {
+          if (!event.dataTransfer?.types?.includes('Files')) return
+          event.preventDefault()
+          event.stopPropagation()
+          dragCounterRef.current += 1
+          setIsDragging(true)
+        }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer?.types?.includes('Files')) return
+          event.preventDefault()
+          event.stopPropagation()
+        }}
+        onDragLeave={(event) => {
+          if (!event.dataTransfer?.types?.includes('Files')) return
+          event.preventDefault()
+          event.stopPropagation()
+          dragCounterRef.current -= 1
+          if (dragCounterRef.current <= 0) {
+            dragCounterRef.current = 0
+            setIsDragging(false)
+          }
+        }}
+        onDrop={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          dragCounterRef.current = 0
+          setIsDragging(false)
+          if (event.dataTransfer?.files && event.dataTransfer.files.length > 0) {
+            addFiles(event.dataTransfer.files)
+          }
+        }}
         className={cn(
           'group relative rounded-2xl border transition-all duration-200 focus-ring',
           floating
             ? 'border-border/60 bg-background/95 shadow-[0_0_40px_-10px_rgba(0,0,0,0.35)] backdrop-blur-md'
             : 'border-border bg-card shadow-sm',
           centered && 'shadow-lg',
-          'hover:border-border/80 focus-within:border-primary/50',
+          isDragging
+            ? 'border-foreground/50 ring-1 ring-foreground/20'
+            : 'hover:border-border/80 focus-within:border-primary/50',
         )}
       >
+        {isDragging && (
+          <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center rounded-2xl border border-dashed border-foreground/40 bg-background/90 backdrop-blur-sm">
+            <span className="inline-flex items-center gap-2 text-xs font-medium text-foreground">
+              <Paperclip className="h-3.5 w-3.5" strokeWidth={1.7} />
+              Drop files to attach
+            </span>
+          </div>
+        )}
+        {(attachments.length > 0 || attachmentError) && (
+          <div className="flex flex-col gap-1.5 px-3 pt-3 pb-1">
+            {attachments.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {attachments.map((att) => {
+                  const isImage = att.mediaType.startsWith('image/')
+                  return (
+                    <div
+                      key={att.id}
+                      className="group/att relative flex items-center gap-2 rounded-xl border border-border/60 bg-muted/35 p-1 pr-2 text-xs"
+                    >
+                      {isImage ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={att.url}
+                          alt={att.filename}
+                          className="h-9 w-9 rounded-lg object-cover border border-border/40"
+                        />
+                      ) : (
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-background/80 text-muted-foreground border border-border/40">
+                          <FileText className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        </div>
+                      )}
+                      <div className="min-w-0 max-w-[140px]">
+                        <div className="truncate text-[11px] font-medium text-foreground">
+                          {att.filename}
+                        </div>
+                        {att.size ? (
+                          <div className="text-[10px] font-mono text-muted-foreground">
+                            {formatFileSize(att.size)}
+                          </div>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                        }
+                        className="ml-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-background/80 text-muted-foreground hover:text-foreground border border-border/60 transition-colors"
+                        aria-label={`Remove ${att.filename}`}
+                      >
+                        <X className="h-2.5 w-2.5" strokeWidth={2} />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {attachmentError && (
+              <p className="text-[11px] text-destructive">{attachmentError}</p>
+            )}
+          </div>
+        )}
+
         <div className="flex items-center gap-2.5 p-3">
           <HolocronLogo className="h-[20px] w-[20px] text-foreground/80" />
           <div className="min-w-0 flex-1">
@@ -213,6 +394,13 @@ export const MessageInput = React.memo(function MessageInput({
               ref={textareaRef}
               value={inputValue}
               onChange={(event) => setInputValue(event.target.value)}
+              onPaste={(event) => {
+                const items = event.clipboardData?.files
+                if (items && items.length > 0) {
+                  event.preventDefault()
+                  addFiles(items)
+                }
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault()
@@ -240,10 +428,10 @@ export const MessageInput = React.memo(function MessageInput({
           ) : (
             <button
               type="submit"
-              disabled={isLoading || !inputValue.trim()}
+              disabled={isLoading || (!inputValue.trim() && attachments.length === 0)}
               className={cn(
                 'flex h-8 w-8 items-center justify-center rounded-xl font-medium transition-all duration-200',
-                inputValue.trim() && !isLoading
+                (inputValue.trim() || attachments.length > 0) && !isLoading
                   ? 'bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/90'
                   : 'cursor-not-allowed bg-muted/60 text-muted-foreground',
               )}
@@ -263,18 +451,160 @@ export const MessageInput = React.memo(function MessageInput({
           <div className="border-t border-border/40 bg-muted/20 px-3 py-1.5 rounded-b-2xl">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                {activeContextParts.length > 0 ? (
-                  <span className="inline-flex items-center gap-1 text-muted-foreground">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    Context: {activeContextParts.join(' · ')}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground/70">
-                    {availableModels.length > 0
-                      ? `${availableModels.length} live model${availableModels.length === 1 ? '' : 's'} ready`
-                      : 'Verifying key models...'}
-                  </span>
-                )}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*,.txt,.md,.csv,.json,.xml,.yaml,.yml,.py,.js,.ts,.tsx,.jsx,.html,.css,.sql,.sh,.pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      addFiles(e.target.files)
+                    }
+                    e.target.value = ''
+                  }}
+                />
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      addFiles(e.target.files)
+                    }
+                    e.target.value = ''
+                  }}
+                />
+                <input
+                  ref={folderInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  {...({ webkitdirectory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      addFiles(e.target.files)
+                    }
+                    e.target.value = ''
+                  }}
+                />
+
+                <div ref={contextMenuRef} className="relative">
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => {
+                      setPickerOpen(false)
+                      setControlsOpen(false)
+                      setContextMenuOpen((prev) => !prev)
+                    }}
+                    className={cn(
+                      'inline-flex h-[26px] w-[26px] items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-40',
+                      contextMenuOpen && 'bg-muted/70 text-foreground',
+                    )}
+                    title="Add context"
+                    aria-label="Add context"
+                  >
+                    <Plus className="h-4 w-4" strokeWidth={1.7} />
+                  </button>
+
+                  {contextMenuOpen && (
+                    <div
+                      className={cn(
+                        'absolute left-0 z-50 w-[212px] rounded-2xl border border-border/70 bg-background/95 p-1.5 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150',
+                        floating ? 'bottom-full mb-2.5' : 'top-full mt-2.5',
+                      )}
+                    >
+                      <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground/80">
+                        Add Context
+                      </div>
+
+                      <div className="space-y-0.5">
+                        <button
+                          type="button"
+                          disabled={attachments.length >= MAX_ATTACHMENTS}
+                          onClick={() => {
+                            setContextMenuOpen(false)
+                            fileInputRef.current?.click()
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-40"
+                        >
+                          <Paperclip className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.6} />
+                          <span>Files</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={attachments.length >= MAX_ATTACHMENTS}
+                          onClick={() => {
+                            setContextMenuOpen(false)
+                            imageInputRef.current?.click()
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-40"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.6} />
+                          <span>Image</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={attachments.length >= MAX_ATTACHMENTS}
+                          onClick={() => {
+                            setContextMenuOpen(false)
+                            folderInputRef.current?.click()
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-40"
+                        >
+                          <Folder className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.6} />
+                          <span>Folder</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSettings(true, 'memory')}
+                  className={cn(
+                    'relative inline-flex h-[26px] w-[26px] items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground',
+                    ragEnabled && ragDocCount > 0 && 'text-foreground/85',
+                  )}
+                  title={
+                    ragDocCount > 0
+                      ? `Knowledge Base (${ragDocCount} doc${ragDocCount === 1 ? '' : 's'})`
+                      : 'Knowledge Base'
+                  }
+                  aria-label="Knowledge Base"
+                >
+                  <BookOpen className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  {ragEnabled && ragDocCount > 0 && (
+                    <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMemoryEnabled(!memoryEnabled)}
+                  className={cn(
+                    'relative inline-flex h-[26px] w-[26px] items-center justify-center rounded-lg transition-colors hover:bg-muted/60 hover:text-foreground',
+                    memoryEnabled ? 'text-foreground/85' : 'text-muted-foreground/60',
+                  )}
+                  title={
+                    memoryEnabled
+                      ? `Memory on${memoryCount > 0 ? ` (${memoryCount})` : ''} — click to turn off`
+                      : 'Memory off — click to turn on'
+                  }
+                  aria-label={memoryEnabled ? 'Disable memory' : 'Enable memory'}
+                  aria-pressed={memoryEnabled}
+                >
+                  <Brain className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  {memoryEnabled && (
+                    <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  )}
+                </button>
               </div>
 
               {/* Right controls: Model Selector + Per-chat parameters */}

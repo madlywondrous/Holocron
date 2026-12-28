@@ -23,7 +23,10 @@ export function useAppToast() {
 }
 
 // Timeline context to share state between MainLayout and ChatContainer
-const TimelineContext = createContext<{ showTimeline: boolean } | null>(null)
+const TimelineContext = createContext<{
+  showTimeline: boolean
+  toggleTimeline: () => void
+} | null>(null)
 
 export function useTimeline() {
   const context = useContext(TimelineContext)
@@ -157,17 +160,16 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <ToastContext.Provider value={toast}>
-      <TimelineContext.Provider value={{ showTimeline }}>
+      <TimelineContext.Provider
+        value={{ showTimeline, toggleTimeline: () => setShowTimeline((prev) => !prev) }}
+      >
         <div className="flex h-dvh flex-col bg-background overflow-hidden">
           {/* Hover indicator for collapsed sidebar */}
           {isConfigured && sidebarCollapsed && isHoveringEdge && (
             <div className="fixed left-0 top-0 bottom-0 w-1 bg-primary/50 z-40 transition-opacity" />
           )}
 
-          <TopBar
-            onToggleTimeline={() => setShowTimeline(!showTimeline)}
-            showTimeline={showTimeline}
-          />
+          <TopBar />
           <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
           <SettingsView />
           <SessionsSpotlight />
@@ -208,7 +210,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
             <aside
               className={cn(
                 'transition-all duration-300 ease-in-out overflow-hidden flex-shrink-0 min-h-0 border-l border-border/50',
-                isConfigured && showTimeline ? 'w-80 opacity-100' : 'w-0 opacity-0'
+                isConfigured && showTimeline ? 'w-60 opacity-100' : 'w-0 opacity-0'
               )}
             >
               {/* Only render timeline if we have an active session and tab */}

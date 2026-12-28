@@ -1,7 +1,8 @@
 import React, { useRef, useState, useEffect } from 'react'
-import { ArrowRight, BarChart3, Clipboard, Code2, Eye, EyeOff, FileText, Lightbulb, Loader2, X } from 'lucide-react'
+import { Activity, ArrowRight, BarChart3, Clipboard, Code2, Eye, EyeOff, FileText, Lightbulb, Loader2, X } from 'lucide-react'
 import { MessageInput } from './MessageInput'
 import { MessageList } from './MessageList'
+import { useTimeline } from './MainLayout'
 import { AsciiDotField } from '@/components/ui/ascii-dot-field'
 import { HolocronLogo } from '@/components/ui/holocron-logo'
 import { ProviderLogoStrip } from '@/components/ui/provider-logos'
@@ -68,6 +69,7 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
   const setProvider = useAPIKeyStore((s) => s.setProvider)
 
   const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const { showTimeline, toggleTimeline } = useTimeline()
   const [dismissedError, setDismissedError] = useState<string | null>(null)
 
   // Quick Key Onboarding state on the welcome screen (defaults to Auto-Detect)
@@ -325,6 +327,21 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
           </button>
         </div>
       )}
+
+      {/* Floating Prompt Timeline toggle inside chat window top-right corner */}
+      <button
+        type="button"
+        onClick={toggleTimeline}
+        aria-label="Toggle Prompt Timeline"
+        aria-pressed={showTimeline}
+        title="Prompt Timeline"
+        className={cn(
+          'absolute right-3.5 top-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground shadow-sm transition-colors hover:border-border/80 hover:text-foreground',
+          showTimeline && 'border-foreground/30 bg-secondary text-foreground',
+        )}
+      >
+        <Activity className="h-3.5 w-3.5" strokeWidth={1.7} />
+      </button>
 
       {hasMessages ? (
         <>

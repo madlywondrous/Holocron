@@ -2,7 +2,6 @@
 
 import { useMemo, useCallback } from 'react'
 import {
-  Activity,
   PanelLeft,
   PanelLeftClose,
   Search,
@@ -12,14 +11,8 @@ import { Button } from '@/components/ui/button'
 import { HolocronLogo } from '@/components/ui/holocron-logo'
 import { hasConfiguredProvider, useAPIKeyStore } from '@/lib/api-key-store'
 import { useChatStore } from '@/lib/store'
-import { cn } from '@/lib/utils'
 
-interface TopBarProps {
-  onToggleTimeline?: () => void
-  showTimeline?: boolean
-}
-
-export function TopBar({ onToggleTimeline, showTimeline }: TopBarProps = {}) {
+export function TopBar() {
   const sessions = useChatStore((s) => s.sessions)
   const activeSessionId = useChatStore((s) => s.activeSessionId)
   const sidebarCollapsed = useChatStore((s) => s.sidebarCollapsed)
@@ -102,22 +95,6 @@ export function TopBar({ onToggleTimeline, showTimeline }: TopBarProps = {}) {
                   ⌘K
                 </kbd>
               </button>
-
-              {onToggleTimeline && activeSession && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={onToggleTimeline}
-                  className={cn(
-                    'h-8 w-8 rounded-md text-muted-foreground transition-all duration-200',
-                    showTimeline ? 'bg-secondary text-foreground ring-2 ring-primary/50' : '',
-                  )}
-                  aria-label="Toggle Prompt Timeline"
-                  title="Prompt Timeline"
-                >
-                  <Activity className="h-4 w-4" strokeWidth={1.7} />
-                </Button>
-              )}
             </>
           ) : (
             <Button

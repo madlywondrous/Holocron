@@ -14,6 +14,20 @@ export function ChatInterface() {
 
   const hydrated = chatHydrated && keysHydrated
 
+  // Safety net: never let a slow/blocked WebView IndexedDB leave the UI stuck loading forever
+  useEffect(() => {
+    if (hydrated) return
+    const timer = window.setTimeout(() => {
+      if (!useChatStore.getState().hydrated) {
+        useChatStore.getState().setHydrated(true)
+      }
+      if (!useAPIKeyStore.getState().hydrated) {
+        useAPIKeyStore.getState().setHydrated(true)
+      }
+    }, 2000)
+    return () => window.clearTimeout(timer)
+  }, [hydrated])
+
   useEffect(() => {
     if (hydrated) {
       initializeApp()

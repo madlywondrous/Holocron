@@ -3,22 +3,58 @@ import type { StateStorage } from 'zustand/middleware'
 const DB_NAME = 'holocron-db'
 const STORE_NAME = 'keyval'
 const DB_VERSION = 1
+const IDB_TIMEOUT_MS = 1500
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (typeof window === 'undefined') {
-      return reject(new Error('IndexedDB is not available on the server'))
+    if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
+      return reject(new Error('IndexedDB is not available'))
     }
-    
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
 
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => resolve(request.result)
+    let settled = false
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true
+        reject(new Error('IndexedDB open timed out'))
+      }
+    }, IDB_TIMEOUT_MS)
 
-    request.onupgradeneeded = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME)
+    try {
+      const request = indexedDB.open(DB_NAME, DB_VERSION)
+
+      request.onerror = () => {
+        if (!settled) {
+          settled = true
+          window.clearTimeout(timer)
+          reject(request.error)
+        }
+      }
+      request.onsuccess = () => {
+        if (!settled) {
+          settled = true
+          window.clearTimeout(timer)
+          resolve(request.result)
+        }
+      }
+      request.onblocked = () => {
+        if (!settled) {
+          settled = true
+          window.clearTimeout(timer)
+          reject(new Error('IndexedDB open blocked'))
+        }
+      }
+
+      request.onupgradeneeded = (event) => {
+        const db = (event.target as IDBOpenDBRequest).result
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME)
+        }
+      }
+    } catch (error) {
+      if (!settled) {
+        settled = true
+        window.clearTimeout(timer)
+        reject(error)
       }
     }
   })

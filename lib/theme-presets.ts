@@ -1,5 +1,10 @@
 export type ThemePresetId =
   | 'default'
+  | 'codex'
+  | 'claude'
+  | 'windsurf'
+  | 'warp'
+  | 'linear'
   | 'graphite'
   | 'paper'
   | 'nord'
@@ -28,17 +33,52 @@ export const THEME_PRESET_STORAGE_KEY = 'holocron-theme-preset'
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'default',
-    name: 'Zinc',
-    description: 'Clean monochrome',
-    light: { bg: '#ffffff', card: '#f8f8fa', border: '#e4e4e7', fg: '#18181b', accent: '#18181b' },
-    dark: { bg: '#0f0f11', card: '#161618', border: '#27272a', fg: '#e4e4e7', accent: '#f4f4f5' },
+    name: 'Cursor',
+    description: 'Neutral obsidian & paper',
+    light: { bg: '#fcfcfc', card: '#f5f5f5', border: '#e5e5e5', fg: '#141414', accent: '#1a1a1a' },
+    dark: { bg: '#141414', card: '#1b1b1b', border: '#2a2a2a', fg: '#e8e8e8', accent: '#ededed' },
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    description: 'Pure monochrome shell',
+    light: { bg: '#ffffff', card: '#f4f4f4', border: '#e0e0e0', fg: '#0d0d0d', accent: '#0d0d0d' },
+    dark: { bg: '#0d0d0d', card: '#171717', border: '#2f2f2f', fg: '#ececec', accent: '#ffffff' },
+  },
+  {
+    id: 'claude',
+    name: 'Claude',
+    description: 'Warm sand & terracotta',
+    light: { bg: '#faf9f5', card: '#f2f0e8', border: '#e3dfd3', fg: '#262420', accent: '#c96442' },
+    dark: { bg: '#1a1816', card: '#23201d', border: '#38332e', fg: '#ece8e1', accent: '#d97757' },
+  },
+  {
+    id: 'windsurf',
+    name: 'Windsurf',
+    description: 'Midnight slate & teal',
+    light: { bg: '#f4f8f9', card: '#e8f1f2', border: '#d2e2e4', fg: '#0f1f22', accent: '#0d9488' },
+    dark: { bg: '#0b1215', card: '#121d22', border: '#21333a', fg: '#e2f1f3', accent: '#2dd4bf' },
+  },
+  {
+    id: 'warp',
+    name: 'Warp',
+    description: 'Crisp carbon & sky',
+    light: { bg: '#f6f7fa', card: '#ebedf3', border: '#d6dae5', fg: '#141821', accent: '#0969da' },
+    dark: { bg: '#0e1015', card: '#151921', border: '#252c3a', fg: '#e6eaf2', accent: '#52a8ff' },
+  },
+  {
+    id: 'linear',
+    name: 'Linear',
+    description: 'Precision charcoal & indigo',
+    light: { bg: '#f7f7f9', card: '#ededf2', border: '#dadbdf', fg: '#18181f', accent: '#5e6ad2' },
+    dark: { bg: '#0e0e11', card: '#16161b', border: '#272730', fg: '#e8e8ee', accent: '#7a86f6' },
   },
   {
     id: 'graphite',
     name: 'Graphite',
-    description: 'Pure neutral ink',
+    description: 'Soft matte gray',
     light: { bg: '#fafafa', card: '#f2f2f2', border: '#dedede', fg: '#141414', accent: '#262626' },
-    dark: { bg: '#0b0b0b', card: '#141414', border: '#262626', fg: '#ededed', accent: '#fafafa' },
+    dark: { bg: '#111111', card: '#191919', border: '#2c2c2c', fg: '#ededed', accent: '#fafafa' },
   },
   {
     id: 'paper',

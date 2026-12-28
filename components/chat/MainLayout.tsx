@@ -178,7 +178,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
           <div className="flex flex-1 overflow-hidden min-h-0">
             <aside
               className={cn(
-                'transition-all duration-300 ease-in-out overflow-hidden flex-shrink-0 min-h-0',
+                'transition-[width] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden flex-shrink-0 min-h-0',
                 effectiveSidebarCollapsed ? 'w-0' : 'w-[260px]'
               )}
               onMouseEnter={() => {
@@ -209,7 +209,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
             {/* Timeline as a flex column on the right */}
             <aside
               className={cn(
-                'transition-all duration-300 ease-in-out overflow-hidden flex-shrink-0 min-h-0 border-l border-border/50',
+                'transition-[width,opacity] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden flex-shrink-0 min-h-0 border-l border-border/50',
                 isConfigured && showTimeline ? 'w-60 opacity-100' : 'w-0 opacity-0'
               )}
             >

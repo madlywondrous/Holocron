@@ -187,67 +187,261 @@ html:not(.dark) .hljs-builtin-name {
 
 @layer base {
   :root {
-    /* Sleek Zinc-inspired Light Theme */
-    --background: 0 0% 100%;          /* Pure white main background */
-    --foreground: 240 6% 10%;         /* Very dark zinc text */
-    --card: 240 5% 98%;               /* Soft zinc for panels/cards */
-    --card-foreground: 240 6% 10%;
-    --popover: 240 5% 98%;
-    --popover-foreground: 240 6% 10%;
-    
-    /* Primary buttons */
-    --primary: 240 6% 10%;
+    /* Default Cursor / Codex-inspired Light Theme */
+    --background: 0 0% 99%;           /* #fcfcfc */
+    --foreground: 0 0% 8%;            /* #141414 */
+    --card: 0 0% 96%;                 /* #f5f5f5 */
+    --card-foreground: 0 0% 8%;
+    --popover: 0 0% 99%;
+    --popover-foreground: 0 0% 8%;
+
+    --primary: 0 0% 10%;
     --primary-foreground: 0 0% 98%;
-    
-    /* Secondary/Muted elements */
-    --secondary: 240 5% 94%;          /* Subtle hover backgrounds */
-    --secondary-foreground: 240 6% 10%;
-    --muted: 240 5% 94%;
-    --muted-foreground: 240 4% 46%;   /* Readable muted text */
-    
-    /* Accent elements */
-    --accent: 240 5% 90%;            
-    --accent-foreground: 240 6% 10%;
-    
-    --destructive: 0 84% 60%;
+
+    --secondary: 0 0% 94%;            /* #efefef */
+    --secondary-foreground: 0 0% 10%;
+    --muted: 0 0% 94%;
+    --muted-foreground: 0 0% 40%;     /* #666666 */
+
+    --accent: 0 0% 91%;
+    --accent-foreground: 0 0% 10%;
+
+    --destructive: 0 72% 52%;
     --destructive-foreground: 0 0% 98%;
-    
-    --border: 240 6% 90%;             /* Clean barely-there borders */
-    --input: 240 6% 90%;
-    --ring: 240 6% 10%;               /* High contrast focus ring */
+
+    --border: 0 0% 90%;               /* #e5e5e5 */
+    --input: 0 0% 90%;
+    --ring: 0 0% 14%;
     --radius: 0.5rem;
   }
 
   .dark {
-    /* Sleek Zinc-inspired Dark Theme (matching the IDE screenshot) */
-    --background: 240 5% 6%;          /* Deepest zinc (#0f0f11) for main area */
-    --foreground: 240 5% 90%;         /* Soft gray-white text (#e4e4e7) */
-    --card: 240 4% 9%;                /* Slightly elevated zinc (#161618) for panels */
-    --card-foreground: 240 5% 90%;
-    --popover: 240 4% 9%;
-    --popover-foreground: 240 5% 90%;
-    
-    /* Primary buttons */
-    --primary: 0 0% 95%;
-    --primary-foreground: 240 6% 10%;
-    
-    /* Secondary/Muted elements */
-    --secondary: 240 4% 16%;          /* Subtle hover backgrounds (#27272a) */
-    --secondary-foreground: 240 5% 90%;
-    --muted: 240 4% 16%;
-    --muted-foreground: 240 5% 65%;   /* Readable muted text (#a1a1aa) */
-    
-    /* Accent elements */
-    --accent: 240 4% 20%;             /* Active/highlighted elements */
-    --accent-foreground: 240 5% 90%;
-    
-    --destructive: 0 84% 60%;
-    --destructive-foreground: 0 0% 95%;
-    
-    --border: 240 5% 16%;             /* Deep borders (#27272a) */
-    --input: 240 5% 16%;
-    --ring: 240 5% 90%;               /* High contrast focus ring */
+    /* Default Cursor / Codex-inspired Dark Theme */
+    --background: 0 0% 8%;            /* #141414 */
+    --foreground: 0 0% 91%;           /* #e8e8e8 */
+    --card: 0 0% 10.5%;               /* #1b1b1b */
+    --card-foreground: 0 0% 91%;
+    --popover: 0 0% 11%;              /* #1c1c1c */
+    --popover-foreground: 0 0% 91%;
+
+    --primary: 0 0% 93%;
+    --primary-foreground: 0 0% 8%;
+
+    --secondary: 0 0% 14%;            /* #242424 */
+    --secondary-foreground: 0 0% 91%;
+    --muted: 0 0% 14%;
+    --muted-foreground: 0 0% 60%;     /* #999999 */
+
+    --accent: 0 0% 17%;               /* #2b2b2b */
+    --accent-foreground: 0 0% 92%;
+
+    --destructive: 0 72% 58%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 0 0% 16.5%;             /* #2a2a2a */
+    --input: 0 0% 16.5%;
+    --ring: 0 0% 85%;
     --radius: 0.5rem;
+  }
+
+  /* Codex — pure monochrome shell */
+  :root[data-theme='codex'] {
+    --background: 0 0% 100%;
+    --foreground: 0 0% 5%;
+    --card: 0 0% 95.5%;
+    --card-foreground: 0 0% 5%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 5%;
+    --primary: 0 0% 5%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 0 0% 93%;
+    --secondary-foreground: 0 0% 5%;
+    --muted: 0 0% 93%;
+    --muted-foreground: 0 0% 42%;
+    --accent: 0 0% 89%;
+    --accent-foreground: 0 0% 5%;
+    --border: 0 0% 88%;
+    --input: 0 0% 88%;
+    --ring: 0 0% 10%;
+  }
+  .dark[data-theme='codex'] {
+    --background: 0 0% 5%;
+    --foreground: 0 0% 92.5%;
+    --card: 0 0% 9%;
+    --card-foreground: 0 0% 92.5%;
+    --popover: 0 0% 9%;
+    --popover-foreground: 0 0% 92.5%;
+    --primary: 0 0% 100%;
+    --primary-foreground: 0 0% 5%;
+    --secondary: 0 0% 14%;
+    --secondary-foreground: 0 0% 92.5%;
+    --muted: 0 0% 14%;
+    --muted-foreground: 0 0% 60%;
+    --accent: 0 0% 18.5%;
+    --accent-foreground: 0 0% 95%;
+    --border: 0 0% 18.5%;
+    --input: 0 0% 18.5%;
+    --ring: 0 0% 88%;
+  }
+
+  /* Claude — warm sand & terracotta */
+  :root[data-theme='claude'] {
+    --background: 48 33% 97%;
+    --foreground: 40 9% 14%;
+    --card: 48 25% 93%;
+    --card-foreground: 40 9% 14%;
+    --popover: 48 33% 97%;
+    --popover-foreground: 40 9% 14%;
+    --primary: 15 55% 52%;
+    --primary-foreground: 48 33% 98%;
+    --secondary: 45 20% 89%;
+    --secondary-foreground: 40 9% 16%;
+    --muted: 45 20% 90%;
+    --muted-foreground: 38 8% 43%;
+    --accent: 43 18% 86%;
+    --accent-foreground: 40 9% 14%;
+    --border: 45 18% 86%;
+    --input: 45 18% 86%;
+    --ring: 15 55% 52%;
+  }
+  .dark[data-theme='claude'] {
+    --background: 30 9% 9.5%;
+    --foreground: 38 22% 90%;
+    --card: 30 9% 12.5%;
+    --card-foreground: 38 22% 90%;
+    --popover: 30 9% 13%;
+    --popover-foreground: 38 22% 90%;
+    --primary: 15 63% 60%;
+    --primary-foreground: 30 12% 10%;
+    --secondary: 30 9% 17%;
+    --secondary-foreground: 38 22% 90%;
+    --muted: 30 9% 17%;
+    --muted-foreground: 35 10% 62%;
+    --accent: 30 9% 21%;
+    --accent-foreground: 38 22% 92%;
+    --border: 30 10% 20%;
+    --input: 30 10% 20%;
+    --ring: 15 63% 60%;
+  }
+
+  /* Windsurf — midnight slate & teal */
+  :root[data-theme='windsurf'] {
+    --background: 192 26% 97%;
+    --foreground: 189 39% 10%;
+    --card: 188 28% 93%;
+    --card-foreground: 189 39% 10%;
+    --popover: 192 26% 97%;
+    --popover-foreground: 189 39% 10%;
+    --primary: 175 84% 32%;
+    --primary-foreground: 180 25% 98%;
+    --secondary: 188 22% 89%;
+    --secondary-foreground: 189 35% 12%;
+    --muted: 188 22% 90%;
+    --muted-foreground: 189 15% 40%;
+    --accent: 187 22% 86%;
+    --accent-foreground: 189 35% 10%;
+    --border: 186 24% 86%;
+    --input: 186 24% 86%;
+    --ring: 175 84% 32%;
+  }
+  .dark[data-theme='windsurf'] {
+    --background: 198 31% 6.5%;
+    --foreground: 187 40% 92%;
+    --card: 199 31% 10%;
+    --card-foreground: 187 40% 92%;
+    --popover: 199 31% 10.5%;
+    --popover-foreground: 187 40% 92%;
+    --primary: 171 67% 50%;
+    --primary-foreground: 198 38% 8%;
+    --secondary: 197 26% 14.5%;
+    --secondary-foreground: 187 40% 92%;
+    --muted: 197 26% 14.5%;
+    --muted-foreground: 190 16% 62%;
+    --accent: 197 26% 18.5%;
+    --accent-foreground: 187 40% 94%;
+    --border: 197 27% 17.5%;
+    --input: 197 27% 17.5%;
+    --ring: 171 67% 50%;
+  }
+
+  /* Warp — crisp carbon & sky */
+  :root[data-theme='warp'] {
+    --background: 225 25% 97%;
+    --foreground: 222 25% 10%;
+    --card: 225 24% 94%;
+    --card-foreground: 222 25% 10%;
+    --popover: 225 25% 97%;
+    --popover-foreground: 222 25% 10%;
+    --primary: 212 92% 45%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 224 20% 90%;
+    --secondary-foreground: 222 25% 12%;
+    --muted: 224 20% 91%;
+    --muted-foreground: 222 12% 42%;
+    --accent: 224 20% 87%;
+    --accent-foreground: 222 25% 10%;
+    --border: 224 20% 87%;
+    --input: 224 20% 87%;
+    --ring: 212 92% 45%;
+  }
+  .dark[data-theme='warp'] {
+    --background: 223 20% 7%;
+    --foreground: 220 30% 92%;
+    --card: 220 22% 10.5%;
+    --card-foreground: 220 30% 92%;
+    --popover: 220 22% 11%;
+    --popover-foreground: 220 30% 92%;
+    --primary: 210 100% 66%;
+    --primary-foreground: 223 28% 8%;
+    --secondary: 221 20% 15.5%;
+    --secondary-foreground: 220 30% 92%;
+    --muted: 221 20% 15.5%;
+    --muted-foreground: 220 14% 62%;
+    --accent: 221 21% 19.5%;
+    --accent-foreground: 220 30% 94%;
+    --border: 220 22% 18.5%;
+    --input: 220 22% 18.5%;
+    --ring: 210 100% 66%;
+  }
+
+  /* Linear — precision charcoal & indigo */
+  :root[data-theme='linear'] {
+    --background: 240 14% 97%;
+    --foreground: 240 13% 11%;
+    --card: 240 16% 94%;
+    --card-foreground: 240 13% 11%;
+    --popover: 240 14% 97%;
+    --popover-foreground: 240 13% 11%;
+    --primary: 234 56% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 12% 90%;
+    --secondary-foreground: 240 13% 12%;
+    --muted: 240 12% 91%;
+    --muted-foreground: 240 7% 44%;
+    --accent: 240 12% 87%;
+    --accent-foreground: 240 13% 11%;
+    --border: 240 8% 87%;
+    --input: 240 8% 87%;
+    --ring: 234 56% 60%;
+  }
+  .dark[data-theme='linear'] {
+    --background: 240 10% 6%;
+    --foreground: 240 18% 92%;
+    --card: 240 10% 9.5%;
+    --card-foreground: 240 18% 92%;
+    --popover: 240 10% 10%;
+    --popover-foreground: 240 18% 92%;
+    --primary: 234 88% 72%;
+    --primary-foreground: 240 18% 9%;
+    --secondary: 240 10% 14.5%;
+    --secondary-foreground: 240 18% 92%;
+    --muted: 240 10% 14.5%;
+    --muted-foreground: 240 9% 62%;
+    --accent: 240 10% 18.5%;
+    --accent-foreground: 240 18% 94%;
+    --border: 240 10% 17%;
+    --input: 240 10% 17%;
+    --ring: 234 88% 72%;
   }
 
   /* Graphite — pure neutral ink */
@@ -527,16 +721,151 @@ html:not(.dark) .hljs-builtin-name {
   
   /* Highlight animation for timeline click */
   @keyframes highlight-pulse {
-    0%, 100% {
-      background-color: transparent;
+    0% {
+      box-shadow: 0 0 0 0 hsl(var(--ring) / 0);
     }
-    50% {
-      background-color: hsl(var(--primary) / 0.15);
+    25% {
+      box-shadow: 0 0 0 2px hsl(var(--ring) / 0.35);
+    }
+    100% {
+      box-shadow: 0 0 0 0 hsl(var(--ring) / 0);
     }
   }
-  
-  .highlight-message {
-    animation: highlight-pulse 2s ease-in-out;
+
+  .highlight-message > div {
+    border-radius: 0.75rem;
+    animation: highlight-pulse 1.4s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* Holocron Motion System — calm, surgical, GPU-only (zero extra deps) */
+:root {
+  --ease-holocron: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes holocron-enter {
+  from {
+    opacity: var(--tw-enter-opacity, 1);
+    transform: translate3d(var(--tw-enter-translate-x, 0), var(--tw-enter-translate-y, 0), 0)
+      scale3d(var(--tw-enter-scale, 1), var(--tw-enter-scale, 1), 1);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes holocron-dot-breathe {
+  0%, 80%, 100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.holocron-pulse-dot {
+  animation: holocron-dot-breathe 1.35s var(--ease-holocron) infinite;
+}
+
+@keyframes holocron-stream-block-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes holocron-cursor-pulse {
+  0%, 100% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.25;
+    transform: scale(0.75);
+  }
+}
+
+.markdown-streaming > *:last-child {
+  animation: holocron-stream-block-in 240ms var(--ease-holocron) both;
+}
+
+.markdown-streaming > p:last-of-type::after,
+.markdown-streaming > ul:last-of-type > li:last-child::after,
+.markdown-streaming > ol:last-of-type > li:last-child::after,
+.markdown-streaming > h1:last-child::after,
+.markdown-streaming > h2:last-child::after,
+.markdown-streaming > h3:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 9999px;
+  background-color: hsl(var(--foreground) / 0.8);
+  vertical-align: middle;
+  transform-origin: center;
+  animation: holocron-cursor-pulse 1.05s var(--ease-holocron) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markdown-streaming > *:last-child,
+  .markdown-streaming > *::after {
+    animation: none !important;
+  }
+}
+
+/* Real implementations for animate-in utility classes used across popovers, dialogs & messages */
+.animate-in {
+  animation-name: holocron-enter;
+  animation-duration: 180ms;
+  animation-timing-function: var(--ease-holocron);
+  animation-fill-mode: both;
+  will-change: transform, opacity;
+}
+
+.fade-in {
+  --tw-enter-opacity: 0;
+}
+
+.zoom-in-95 {
+  --tw-enter-scale: 0.965;
+}
+
+.slide-in-from-bottom-4 {
+  --tw-enter-translate-y: 8px;
+}
+
+.animate-in.duration-150 {
+  animation-duration: 150ms;
+}
+
+.animate-in.duration-200 {
+  animation-duration: 200ms;
+}
+
+.animate-in.duration-300 {
+  animation-duration: 260ms;
+}
+
+.animate-in.duration-500 {
+  animation-duration: 380ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-in,
+  .spotlight-panel,
+  .spotlight-backdrop,
+  .holocron-pulse-dot,
+  .highlight-message > div {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -560,9 +889,9 @@ html:not(.dark) .hljs-builtin-name {
   .spotlight-backdrop {
     position: absolute;
     inset: 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: rgba(0, 0, 0, 0.48);
     backdrop-filter: blur(4px);
-    animation: spotlight-fade 0.15s ease-out forwards;
+    animation: spotlight-fade 160ms var(--ease-holocron) forwards;
   }
 
   .spotlight-panel {
@@ -572,7 +901,7 @@ html:not(.dark) .hljs-builtin-name {
     border: 1px solid hsla(var(--border), 0.7);
     background-color: hsl(var(--background));
     box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.45);
-    animation: spotlight-pop 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    animation: spotlight-pop 200ms var(--ease-holocron) both;
   }
 
   .command-dial {
@@ -606,11 +935,11 @@ html:not(.dark) .hljs-builtin-name {
 @keyframes spotlight-pop {
   0% {
     opacity: 0;
-    transform: scale(0.94) translateY(-14px);
+    transform: translate3d(0, -8px, 0) scale(0.97);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 

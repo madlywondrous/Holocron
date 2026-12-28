@@ -30,32 +30,35 @@ function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: string) =
   const [isVisible, setIsVisible] = useState(false)
 
   useEffect(() => {
-    setIsVisible(true)
+    const raf = requestAnimationFrame(() => setIsVisible(true))
     const duration = toast.duration || 4000
     const timer = setTimeout(() => {
       setIsVisible(false)
-      setTimeout(() => onRemove(toast.id), 300)
+      setTimeout(() => onRemove(toast.id), 220)
     }, duration)
 
-    return () => clearTimeout(timer)
+    return () => {
+      cancelAnimationFrame(raf)
+      clearTimeout(timer)
+    }
   }, [toast.id, toast.duration, onRemove])
 
   const handleRemove = () => {
     setIsVisible(false)
-    setTimeout(() => onRemove(toast.id), 300)
+    setTimeout(() => onRemove(toast.id), 220)
   }
 
   return (
     <div
       className={cn(
-        'pointer-events-auto flex items-center gap-2.5 px-3 py-2.5 rounded-xl shadow-md border backdrop-blur-md transition-all duration-300',
+        'pointer-events-auto flex items-center gap-2.5 px-3 py-2.5 rounded-xl shadow-md border backdrop-blur-md transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
         'w-auto min-w-[200px] max-w-xs',
         {
           'bg-card/95 border-emerald-500/40 text-foreground': toast.type === 'success',
           'bg-card/95 border-destructive/40 text-foreground': toast.type === 'error',
           'bg-card/95 border-border text-foreground': toast.type === 'info',
         },
-        isVisible ? 'opacity-100 translate-x-0 scale-100' : 'opacity-0 translate-x-4 scale-95',
+        isVisible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 -translate-y-1.5 scale-[0.97]',
       )}
     >
       <div className="flex-shrink-0">

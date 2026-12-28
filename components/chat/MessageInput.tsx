@@ -17,7 +17,6 @@ import {
   Star,
   X,
 } from 'lucide-react'
-import { HolocronLogo } from '@/components/ui/holocron-logo'
 import type { ChatAttachment } from '@/lib/chat'
 import {
   formatContextWindow,
@@ -388,7 +387,6 @@ export const MessageInput = React.memo(function MessageInput({
         )}
 
         <div className="flex items-center gap-2.5 p-3">
-          <HolocronLogo className="h-[20px] w-[20px] text-foreground/80" />
           <div className="min-w-0 flex-1">
             <textarea
               ref={textareaRef}

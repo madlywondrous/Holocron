@@ -321,10 +321,10 @@ const ConversationPairCard = React.memo(function ConversationPairCard({
   const handleRegenerateOrRetry = () => {
     if (assistantMessage) {
       onRegenerateResponse?.(assistantMessage.id)
-      onToast?.('Regenerating response...', 'info')
+      onToast?.('Regenerating', 'info')
     } else if (userMessage) {
       onEditMessage?.(userMessage.id, userText)
-      onToast?.('Retrying prompt...', 'info')
+      onToast?.('Retrying', 'info')
     }
   }
 
@@ -770,10 +770,10 @@ const CopyButton = React.memo(function CopyButton({ message }: { message: ChatMe
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(getMessageText(message))
-      addToast('Message copied to clipboard', 'success')
+      addToast('Copied', 'success')
     } catch (error) {
       console.error('Failed to copy text:', error)
-      addToast('Failed to copy message', 'error')
+      addToast('Copy failed', 'error')
     }
   }
 
@@ -800,7 +800,7 @@ function DeleteTurnButton({
 
   const handleConfirm = () => {
     onDeleteTurn?.(messageIds)
-    addToast('Conversation turn deleted', 'success')
+    addToast('Deleted', 'success')
     setShowConfirm(false)
   }
 

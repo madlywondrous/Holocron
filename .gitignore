@@ -38,3 +38,7 @@ next-env.d.ts
 __pycache__/
 *.py[cod]
 backend/data/*.db*
+
+# tauri desktop build output
+/src-tauri/target/
+/src-tauri/gen/

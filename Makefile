@@ -8,7 +8,7 @@ PORT ?= 3000
 BACKEND_PORT ?= 8000
 PYTHON ?= $(shell command -v /opt/homebrew/bin/python3.12 2>/dev/null || command -v python3 2>/dev/null || echo python3)
 
-.PHONY: help install backend-install ci-install dev dev-frontend backend build start lint typecheck check clean clean-all rebuild
+.PHONY: help install backend-install ci-install dev dev-frontend desktop backend build start lint typecheck check clean clean-all rebuild
 
 help: ## Show available Make targets
 	@echo "Holocron — Available Make Targets:"
@@ -30,6 +30,9 @@ dev: ## Start both the Python backend (:8000) and Next.js dev server (:3000)
 
 dev-frontend: ## Start only the Next.js development server (browser/standalone mode)
 	$(NPM) run dev:next -- --port $(PORT)
+
+desktop: ## Launch Holocron as a native Tauri v2 desktop window
+	$(NPM) run desktop
 
 backend: ## Start only the Python backend server on BACKEND_PORT (default 8000)
 	HOLOCRON_BACKEND_PORT=$(BACKEND_PORT) $(PYTHON) backend/main.py

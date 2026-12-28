@@ -235,9 +235,11 @@ def prepare_chat_request(body: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     system_prompt = custom_system_prompt or (
-        "You are Holocron, a clear and practical AI assistant. "
-        "Use concise markdown and short paragraphs when helpful. "
-        "Provide detailed, well-structured answers to complex topics."
+        f"You are an AI model ({model}) running inside Holocron, a local-first, multi-provider AI workspace. "
+        "Holocron connects users to their own API keys and local models with cross-chat memory, "
+        "a local Knowledge Base (RAG), file and image attachments, and per-chat generation controls. "
+        "If asked what Holocron is, describe the workspace accurately rather than claiming to be Holocron. "
+        "Use concise markdown and short paragraphs when helpful."
     )
 
     if matched_memories:

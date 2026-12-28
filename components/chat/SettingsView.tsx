@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo, useRef } from 'react'
 import { useTheme } from 'next-themes'
 import {
   Brain,
+  Check,
   ChevronDown,
   ChevronUp,
   Contrast,
@@ -33,6 +34,8 @@ import {
 } from '@/lib/providers-catalog'
 import { useMemoryStore, type MemoryCategory } from '@/lib/memory-store'
 import { exportSessionsAsJson, parseImportedSessionsJson } from '@/lib/chat-export'
+import { useThemePreset } from '@/components/providers'
+import { THEME_PRESETS } from '@/lib/theme-presets'
 import { cn } from '@/lib/utils'
 import { useChatStore } from '@/lib/store'
 
@@ -106,6 +109,7 @@ export function SettingsView() {
   )
 
   const showSettings = useChatStore((s) => s.showSettings)
+  const settingsSection = useChatStore((s) => s.settingsSection)
   const setShowSettings = useChatStore((s) => s.setShowSettings)
   const sessions = useChatStore((s) => s.sessions)
   const replaceSessions = useChatStore((s) => s.replaceSessions)
@@ -144,7 +148,8 @@ export function SettingsView() {
   )
 
   const [activeSection, setActiveSection] = useState<SettingsSection>('keys')
-  const { theme, setTheme } = useTheme()
+  const { theme, resolvedTheme, setTheme } = useTheme()
+  const { preset: themePreset, setPreset: setThemePreset } = useThemePreset()
 
   // API Key form state
   const [selectedPresetId, setSelectedPresetId] = useState<string>('auto')
@@ -195,6 +200,9 @@ export function SettingsView() {
 
   useEffect(() => {
     if (!showSettings) return
+    if (settingsSection) {
+      setActiveSection(settingsSection)
+    }
     syncWithBackend().catch(() => {})
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !confirmClearMemories && !confirmClearRag) {
@@ -1165,16 +1173,16 @@ export function SettingsView() {
             )}
 
             {activeSection === 'appearance' && (
-              <div className="space-y-4">
+              <div className="space-y-5">
                 <div>
                   <h2 className="text-sm font-semibold text-foreground">Appearance</h2>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Choose how Holocron looks on your device.
+                    Choose your mode and color theme. Every theme includes tuned light and dark palettes.
                   </p>
                 </div>
 
                 <div className="rounded-xl border border-border/50 bg-card/40 p-4 space-y-3">
-                  <div className="text-sm font-medium text-foreground">Theme</div>
+                  <div className="text-xs font-medium text-muted-foreground">Mode</div>
                   <div className="grid grid-cols-3 gap-2">
                     {[
                       { id: 'system', label: 'System', Icon: Contrast },
@@ -1188,7 +1196,7 @@ export function SettingsView() {
                           type="button"
                           onClick={() => setTheme(id)}
                           className={cn(
-                            'flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors',
+                            'flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors',
                             active
                               ? 'border-foreground bg-foreground text-background'
                               : 'border-border/60 bg-background/60 text-muted-foreground hover:border-border hover:text-foreground',
@@ -1196,6 +1204,87 @@ export function SettingsView() {
                         >
                           <Icon className="h-3.5 w-3.5" strokeWidth={1.7} />
                           <span>{label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border/50 bg-card/40 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-medium text-muted-foreground">Theme</div>
+                    <span className="text-[10px] font-mono text-muted-foreground/75">
+                      {resolvedTheme === 'light' ? 'Light preview' : 'Dark preview'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {THEME_PRESETS.map((item) => {
+                      const swatch = resolvedTheme === 'light' ? item.light : item.dark
+                      const isActive = themePreset === item.id
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setThemePreset(item.id)}
+                          className={cn(
+                            'group relative flex flex-col gap-2 rounded-xl border p-2.5 text-left transition-all',
+                            isActive
+                              ? 'border-foreground bg-background shadow-sm ring-1 ring-foreground/20'
+                              : 'border-border/60 bg-background/50 hover:border-border hover:bg-background/80',
+                          )}
+                        >
+                          {/* Mini palette preview */}
+                          <div
+                            className="flex h-12 w-full flex-col justify-between rounded-lg border p-2"
+                            style={{
+                              backgroundColor: swatch.bg,
+                              borderColor: swatch.border,
+                            }}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span
+                                className="h-1.5 w-8 rounded-full opacity-90"
+                                style={{ backgroundColor: swatch.fg }}
+                              />
+                              <span
+                                className="h-2 w-2 rounded-full"
+                                style={{ backgroundColor: swatch.accent }}
+                              />
+                            </div>
+                            <div
+                              className="flex h-4 w-full items-center gap-1 rounded border px-1.5"
+                              style={{
+                                backgroundColor: swatch.card,
+                                borderColor: swatch.border,
+                              }}
+                            >
+                              <span
+                                className="h-1 w-6 rounded-full opacity-55"
+                                style={{ backgroundColor: swatch.fg }}
+                              />
+                              <span
+                                className="h-1 w-3 rounded-full opacity-35"
+                                style={{ backgroundColor: swatch.fg }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-start justify-between gap-1 px-0.5">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-foreground truncate">
+                                {item.name}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground truncate">
+                                {item.description}
+                              </div>
+                            </div>
+                            {isActive && (
+                              <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
+                                <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
+                              </span>
+                            )}
+                          </div>
                         </button>
                       )
                     })}
@@ -1317,9 +1406,9 @@ export function SettingsView() {
 
       {confirmClearMemories && (
         <ConfirmDialog
-          title="Clear All Memories"
-          message="Delete all saved cross-chat memories? This cannot be undone."
-          confirmLabel="Clear All"
+          title="Clear memories?"
+          message="This removes all saved memories."
+          confirmLabel="Clear"
           cancelLabel="Cancel"
           variant="danger"
           onConfirm={() => {
@@ -1332,8 +1421,8 @@ export function SettingsView() {
 
       {confirmClearRag && (
         <ConfirmDialog
-          title="Clear Knowledge Base"
-          message="Delete all indexed documents? This cannot be undone."
+          title="Clear knowledge base?"
+          message="This removes all indexed documents."
           confirmLabel="Clear"
           cancelLabel="Cancel"
           variant="danger"

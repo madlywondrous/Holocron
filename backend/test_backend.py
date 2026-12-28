@@ -192,6 +192,13 @@ class TestMemoryAndRAG(unittest.TestCase):
         self.assertEqual(len(merged), 1)
         self.assertEqual(len(merged[0].get("images", [])), 1)
 
+    def test_sanitize_title(self) -> None:
+        from backend.llm_engine import _sanitize_title
+
+        self.assertEqual(_sanitize_title('"Python Async Streaming Setup."'), "Python Async Streaming Setup")
+        self.assertEqual(_sanitize_title("Title: **SQLite FTS5 Search**!"), "SQLite FTS5 Search")
+        self.assertLessEqual(len(_sanitize_title("A very long title that keeps going on and on forever")), 44)
+
 
 class TestChatHistoryDB(unittest.TestCase):
     def setUp(self) -> None:

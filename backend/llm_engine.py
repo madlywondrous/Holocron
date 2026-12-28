@@ -527,6 +527,79 @@ def _probe_ollama_native_tags(norm_base: str, t0: float) -> Dict[str, Any]:
         return {"ok": False, "error": f"Ollama unreachable: {str(e)[:140]}", "latencyMs": latency_ms, "models": []}
 
 
+def _sanitize_title(raw: str, max_len: int = 44) -> str:
+    """Clean model-generated chat title: single line, no quotes, markdown, or trailing punctuation."""
+    cleaned = (raw or "").strip().splitlines()[0] if (raw or "").strip() else ""
+    cleaned = re.sub(r"^(?:title|topic)\s*:\s*", "", cleaned, flags=re.IGNORECASE).strip()
+    cleaned = re.sub(r"^[#*`\-\s\"'“”‘’]+", "", cleaned)
+    cleaned = re.sub(r"[#*`\"'“”‘’.!?:;,\s]+$", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].rsplit(" ", 1)[0].strip() or cleaned[:max_len].strip()
+    return cleaned
+
+
+def generate_conversation_title(
+    *,
+    provider: str,
+    model: str,
+    api_key: str,
+    base_url: Optional[str],
+    user_message: str,
+    assistant_message: str = "",
+) -> str:
+    """
+    Generate a concise 3–5 word conversation title using the active endpoint.
+    Uses thinking_enabled=False, max_tokens=28, temperature=0.2 for speed & minimal cost.
+    Falls back to a cleaned slice of the user message on error.
+    """
+    fallback = _sanitize_title(user_message, max_len=36) or "New Chat"
+    snippet_user = (user_message or "").strip()[:400]
+    snippet_asst = (assistant_message or "").strip()[:400]
+    if not snippet_user:
+        return fallback
+
+    prompt_parts = [f"User: {snippet_user}"]
+    if snippet_asst:
+        prompt_parts.append(f"Assistant: {snippet_asst}")
+    user_prompt = "\n".join(prompt_parts)
+
+    collected: List[str] = []
+    try:
+        for event_line in stream_chat_completion(
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+            messages=[{"role": "user", "content": user_prompt}],
+            system_prompt=(
+                "Write a concise 3 to 5 word title summarizing this conversation in Title Case. "
+                "Output ONLY the title. No quotes, no punctuation, no markdown, no explanations."
+            ),
+            temperature=0.2,
+            max_tokens=28,
+            thinking_enabled=False,
+        ):
+            if not event_line.startswith("data:"):
+                continue
+            data_str = event_line[5:].strip()
+            if not data_str or data_str == "[DONE]":
+                continue
+            try:
+                evt = json.loads(data_str)
+            except Exception:
+                continue
+            if evt.get("type") == "text-delta" and isinstance(evt.get("text"), str):
+                collected.append(evt["text"])
+            elif evt.get("type") == "error":
+                return fallback
+    except Exception:
+        return fallback
+
+    title = _sanitize_title("".join(collected))
+    return title if len(title) >= 2 else fallback
+
+
 def stream_chat_completion(
     *,
     model: str,

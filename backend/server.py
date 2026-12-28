@@ -26,7 +26,12 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from backend.chat_db import CHAT_STORE
-from backend.llm_engine import probe_model_access, stream_chat_completion, verify_endpoint_and_discover_models
+from backend.llm_engine import (
+    generate_conversation_title,
+    probe_model_access,
+    stream_chat_completion,
+    verify_endpoint_and_discover_models,
+)
 from backend.memory_rag import (
     STORE,
     compact_messages_for_context,
@@ -400,6 +405,23 @@ class HolocronRequestHandler(BaseHTTPRequestHandler):
                     is_local=bool(body.get("isLocal", False)),
                 )
                 self._send_json(result, status=200)
+                return
+
+            if path == "/v1/chat/title":
+                model = str(body.get("model") or "").strip()
+                user_message = str(body.get("userMessage") or "").strip()
+                if not model or not user_message:
+                    self._send_json({"ok": False, "error": "model and userMessage are required."}, status=400)
+                    return
+                title = generate_conversation_title(
+                    provider=str(body.get("provider") or "custom"),
+                    model=model,
+                    api_key=str(body.get("apiKey") or ""),
+                    base_url=str(body.get("baseUrl") or "") or None,
+                    user_message=user_message,
+                    assistant_message=str(body.get("assistantMessage") or ""),
+                )
+                self._send_json({"ok": True, "title": title})
                 return
 
             if path == "/v1/models/probe":

@@ -19,7 +19,12 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from backend.chat_db import CHAT_STORE
-from backend.llm_engine import probe_model_access, stream_chat_completion, verify_endpoint_and_discover_models
+from backend.llm_engine import (
+    generate_conversation_title,
+    probe_model_access,
+    stream_chat_completion,
+    verify_endpoint_and_discover_models,
+)
 from backend.memory_rag import STORE
 from backend.server import prepare_chat_request, run_server
 
@@ -85,6 +90,24 @@ try:
             base_url=str(body.get("baseUrl") or ""),
             model_ids=[str(m) for m in model_ids],
         )
+
+    @app.post("/v1/chat/title")
+    async def chat_title(request: Request):
+        body = await request.json()
+        model = str(body.get("model") or "").strip()
+        user_message = str(body.get("userMessage") or "").strip()
+        if not model or not user_message:
+            return JSONResponse({"ok": False, "error": "model and userMessage are required."}, status_code=400)
+        title = await asyncio.to_thread(
+            generate_conversation_title,
+            provider=str(body.get("provider") or "custom"),
+            model=model,
+            api_key=str(body.get("apiKey") or ""),
+            base_url=str(body.get("baseUrl") or "") or None,
+            user_message=user_message,
+            assistant_message=str(body.get("assistantMessage") or ""),
+        )
+        return {"ok": True, "title": title}
 
     @app.post("/v1/chat/stream")
     async def chat_stream(request: Request):

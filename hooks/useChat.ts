@@ -103,6 +103,8 @@ export function useChat(sessionId: string, tabId: string) {
   )
 
   const prevFingerprintRef = useRef<string>('')
+  const autoTitlePlaceholderRef = useRef<string | null>(null)
+  const autoTitleTriggeredRef = useRef<boolean>(false)
   const latestMessagesRef = useRef<ChatMessage[]>([])
 
   const session = useMemo(
@@ -269,6 +271,82 @@ export function useChat(sessionId: string, tabId: string) {
     messages: tab?.messages ?? [],
     transport,
   })
+
+  const prevStatusRef = useRef<string>(status)
+
+  // Trigger one tiny background LLM call to generate a concise title after the first reply completes
+  useEffect(() => {
+    const prevStatus = prevStatusRef.current
+    prevStatusRef.current = status
+
+    if (
+      prevStatus !== 'streaming' ||
+      status !== 'ready' ||
+      autoTitleTriggeredRef.current ||
+      !autoTitlePlaceholderRef.current
+    ) {
+      return
+    }
+
+    const firstUser = messages.find((m) => m.role === 'user')
+    const firstAssistant = messages.find((m) => m.role === 'assistant')
+    const userText = firstUser ? getMessageText(firstUser).trim() : ''
+    const assistantText = firstAssistant ? getMessageText(firstAssistant).trim() : ''
+    if (!userText) return
+
+    const placeholder = autoTitlePlaceholderRef.current
+    const currentTab = useChatStore
+      .getState()
+      .sessions.find((s) => s.id === sessionId)
+      ?.tabs.find((t) => t.id === tabId)
+    if (!currentTab || currentTab.name !== placeholder) {
+      autoTitleTriggeredRef.current = true
+      return
+    }
+
+    autoTitleTriggeredRef.current = true
+    const keyStore = useAPIKeyStore.getState()
+    const ep = resolveEndpointForModel(currentTab.model, keyStore)
+    const preset = ep ? getCloudPresetById(ep.presetId) : undefined
+    const titleProvider = preset?.providerKey ?? getProviderForModel(currentTab.model)
+    const titleApiKey = ep?.apiKey?.trim() || getKeyForProvider(titleProvider, keyStore)
+    const titleBaseUrl = ep?.baseUrl?.trim() || preset?.baseUrl || ''
+
+    // Prefer a fast/lite model on the same endpoint when verified & available
+    const verifiedPool =
+      ep && Array.isArray(ep.verifiedModels) && ep.verifiedModels.length > 0
+        ? ep.verifiedModels
+        : (ep?.models ?? []).map((m) => m.id)
+    const fastModel =
+      verifiedPool.find((id) => /lite|mini|haiku|flash(?!.*thinking)/i.test(id)) ||
+      currentTab.model
+
+    fetch('/api/title', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: titleProvider,
+        model: fastModel,
+        apiKey: titleApiKey,
+        baseUrl: titleBaseUrl,
+        userMessage: userText,
+        assistantMessage: assistantText,
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const nextTitle = typeof data?.title === 'string' ? data.title.trim() : ''
+        if (!data?.ok || !nextTitle) return
+        const latestTab = useChatStore
+          .getState()
+          .sessions.find((s) => s.id === sessionId)
+          ?.tabs.find((t) => t.id === tabId)
+        if (latestTab && latestTab.name === placeholder) {
+          useChatStore.getState().renameTab(sessionId, tabId, nextTitle)
+        }
+      })
+      .catch(() => {})
+  }, [status, messages, sessionId, tabId])
 
   const hasApiKey = Boolean(
     endpoints.some((ep) => ep.enabled && ((ep.apiKey || '').trim().length > 0 || ep.kind === 'local')) ||
@@ -572,8 +650,10 @@ export function useChat(sessionId: string, tabId: string) {
 
       if (tab.name === 'New Tab' && messages.length === 0) {
         const labelSource = trimmedContent || attachments?.[0]?.filename || 'New Chat'
-        const preview = labelSource.slice(0, 30)
-        renameTab(sessionId, tabId, preview + (labelSource.length > 30 ? '...' : ''))
+        const placeholder = labelSource.slice(0, 30) + (labelSource.length > 30 ? '...' : '')
+        autoTitlePlaceholderRef.current = placeholder
+        autoTitleTriggeredRef.current = false
+        renameTab(sessionId, tabId, placeholder)
       }
 
       useAPIKeyStore.getState().recordModelUsage(effectiveModel)

@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback } from 'react'
+import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { Check, Copy } from 'lucide-react'
 import ReactMarkdown, { type Components, type Options as ReactMarkdownOptions } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -11,6 +11,56 @@ import 'katex/dist/katex.min.css' // Import KaTeX styles for math rendering
 interface MarkdownRendererProps {
   content: string
   className?: string
+  isStreaming?: boolean
+}
+
+/**
+ * Smoothly paces incoming streamed text across animation frames so bursty
+ * token chunks glide in organically instead of snapping onto the screen.
+ */
+function useSmoothedStream(target: string, isStreaming: boolean): string {
+  const [displayed, setDisplayed] = useState(target)
+  const displayedRef = useRef(target)
+  const targetRef = useRef(target)
+  targetRef.current = target
+
+  useEffect(() => {
+    if (!isStreaming) {
+      displayedRef.current = target
+      setDisplayed(target)
+      return
+    }
+
+    if (target.length < displayedRef.current.length || !target.startsWith(displayedRef.current.slice(0, 12))) {
+      displayedRef.current = target
+      setDisplayed(target)
+      return
+    }
+
+    let rafId = 0
+    const step = () => {
+      const current = displayedRef.current
+      const goal = targetRef.current
+      if (current.length >= goal.length) {
+        return
+      }
+      const remaining = goal.length - current.length
+      // Adapt speed dynamically so we never fall noticeably behind fast models
+      const chunkSize = Math.max(2, Math.ceil(remaining / 5))
+      const nextLen = Math.min(goal.length, current.length + chunkSize)
+      const next = goal.slice(0, nextLen)
+      displayedRef.current = next
+      setDisplayed(next)
+      if (nextLen < goal.length) {
+        rafId = requestAnimationFrame(step)
+      }
+    }
+
+    rafId = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(rafId)
+  }, [target, isStreaming])
+
+  return isStreaming ? displayed : target
 }
 
 function CodeBlockCopyButton({ code }: { code: string }) {
@@ -164,21 +214,32 @@ const rehypePlugins = [
 ] as unknown as NonNullable<ReactMarkdownOptions['rehypePlugins']>
 const remarkPlugins = [remarkGfm, remarkMath] as unknown as NonNullable<ReactMarkdownOptions['remarkPlugins']>
 
-export const MarkdownRenderer = React.memo(function MarkdownRenderer({ content, className }: MarkdownRendererProps) {
+export const MarkdownRenderer = React.memo(function MarkdownRenderer({
+  content,
+  className,
+  isStreaming = false,
+}: MarkdownRendererProps) {
+  const smoothed = useSmoothedStream(content, isStreaming)
   const processedContent = useMemo(() => {
-    if (!content) {
+    if (!smoothed) {
       return ''
     }
 
-    return content.trim().replace(/\n{3,}/g, '\n\n')
-  }, [content])
+    return smoothed.trim().replace(/\n{3,}/g, '\n\n')
+  }, [smoothed])
 
   if (!processedContent) {
     return null
   }
 
-      return (
-    <div className={cn('markdown-body text-sm leading-6', className)}>
+  return (
+    <div
+      className={cn(
+        'markdown-body text-sm leading-6',
+        isStreaming && 'markdown-streaming',
+        className,
+      )}
+    >
       <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
         {processedContent}
       </ReactMarkdown>

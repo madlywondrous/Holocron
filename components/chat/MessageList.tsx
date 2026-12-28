@@ -449,7 +449,7 @@ const ConversationPairCard = React.memo(function ConversationPairCard({
 
           {assistantMessage ? (
             answerText ? (
-              <MarkdownRenderer content={answerText} />
+              <MarkdownRenderer content={answerText} isStreaming={isLoading} />
             ) : isLoading ? (
               <LoadingState />
             ) : !thinkingText ? (
@@ -747,13 +747,19 @@ function TurnTelemetryBadge({
 
 function LoadingState() {
   return (
-    <div className="mb-4 flex items-center gap-2 text-muted-foreground">
-      <div className="flex gap-1">
-        <div className="h-1.5 w-1.5 animate-bounce rounded-full bg-current" />
-        <div className="h-1.5 w-1.5 animate-bounce rounded-full bg-current" style={{ animationDelay: '0.1s' }} />
-        <div className="h-1.5 w-1.5 animate-bounce rounded-full bg-current" style={{ animationDelay: '0.2s' }} />
+    <div className="mb-2 flex items-center gap-2.5 text-muted-foreground">
+      <div className="flex items-center gap-1">
+        <span className="holocron-pulse-dot h-1.5 w-1.5 rounded-full bg-foreground/70" />
+        <span
+          className="holocron-pulse-dot h-1.5 w-1.5 rounded-full bg-foreground/70"
+          style={{ animationDelay: '0.16s' }}
+        />
+        <span
+          className="holocron-pulse-dot h-1.5 w-1.5 rounded-full bg-foreground/70"
+          style={{ animationDelay: '0.32s' }}
+        />
       </div>
-      <span className="text-sm">Generating response...</span>
+      <span className="text-xs text-muted-foreground/80">Thinking...</span>
     </div>
   )
 }

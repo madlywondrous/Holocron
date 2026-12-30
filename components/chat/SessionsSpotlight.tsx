@@ -77,7 +77,7 @@ export function SessionsSpotlight() {
     <div className="spotlight-overlay">
       <div className="spotlight-backdrop" onClick={() => setShowSessionPalette(false)} />
 
-      <div className="spotlight-panel overflow-hidden rounded-2xl border-border/70 bg-background/95 backdrop-blur-xl">
+      <div className="spotlight-panel overflow-hidden rounded-2xl border-border/80 bg-popover/95 backdrop-blur-xl">
         <div className="border-b border-border/60 bg-background px-5 py-4">
           <div className="flex items-center justify-between gap-3">
             <div>

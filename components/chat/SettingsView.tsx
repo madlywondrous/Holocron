@@ -8,13 +8,16 @@ import {
   ChevronDown,
   ChevronUp,
   Contrast,
+  Copy,
   Database,
   Download,
   Eye,
   EyeOff,
+  Info,
   Key,
   Moon,
   Palette,
+  Pencil,
   Server,
   Sun,
   Upload,
@@ -22,7 +25,9 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { HolocronLogo } from '@/components/ui/holocron-logo'
 import { Input } from '@/components/ui/input'
+import { getTemperatureColor, TemperatureBar } from '@/components/ui/temperature-bar'
 import { EndpointRowCard } from '@/components/chat/settings/EndpointRowCard'
 import { useAPIKeyStore, type ConfiguredEndpoint } from '@/lib/api-key-store'
 import type { ModelInfo } from '@/lib/models'
@@ -39,7 +44,7 @@ import { THEME_PRESETS } from '@/lib/theme-presets'
 import { cn } from '@/lib/utils'
 import { useChatStore } from '@/lib/store'
 
-type SettingsSection = 'keys' | 'local' | 'memory' | 'appearance' | 'data'
+type SettingsSection = 'keys' | 'local' | 'memory' | 'appearance' | 'data' | 'about'
 
 function ToggleRow({
   title,
@@ -114,8 +119,11 @@ export function SettingsView() {
   const sessions = useChatStore((s) => s.sessions)
   const replaceSessions = useChatStore((s) => s.replaceSessions)
   const backendSynced = useChatStore((s) => s.backendSynced)
+  const defaultSettings = useChatStore((s) => s.defaultSettings)
+  const setDefaultSettings = useChatStore((s) => s.setDefaultSettings)
   const importFileRef = useRef<HTMLInputElement>(null)
   const [dataFeedback, setDataFeedback] = useState<string | null>(null)
+  const [copiedAboutInfo, setCopiedAboutInfo] = useState(false)
 
   const {
     memories: rawMemories,
@@ -124,7 +132,9 @@ export function SettingsView() {
     ragEnabled,
     contextCompactionEnabled,
     contextThresholdPercent,
+    backendOnline,
     addMemory,
+    updateMemory,
     removeMemory,
     clearMemories,
     tidyMemories,
@@ -185,6 +195,8 @@ export function SettingsView() {
   const [newMemoryText, setNewMemoryText] = useState('')
   const [newMemoryCategory, setNewMemoryCategory] = useState<MemoryCategory>('fact')
   const [memorySearch, setMemorySearch] = useState('')
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null)
+  const [editingMemoryText, setEditingMemoryText] = useState('')
   const [tidyFeedback, setTidyFeedback] = useState<string | null>(null)
   const [ragDocTitle, setRagDocTitle] = useState('')
   const [ragDocContent, setRagDocContent] = useState('')
@@ -597,6 +609,7 @@ export function SettingsView() {
     { id: 'memory', label: 'Memory & Context', Icon: Brain, count: memories.length + ragDocuments.length },
     { id: 'appearance', label: 'Appearance', Icon: Palette, count: 0 },
     { id: 'data', label: 'Data', Icon: Database, count: 0 },
+    { id: 'about', label: 'About', Icon: Info, count: 0 },
   ]
 
   return (
@@ -611,7 +624,7 @@ export function SettingsView() {
         className="flex w-full max-w-4xl h-[620px] max-h-[85vh] flex-col overflow-hidden rounded-2xl border border-border/70 bg-background shadow-2xl animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="flex h-12 items-center justify-between border-b border-border/50 px-5 shrink-0">
+        <header className="flex h-12 items-center justify-between border-b border-border/65 bg-card/80 px-5 shrink-0">
           <h1 className="text-sm font-semibold tracking-wide text-foreground">Settings</h1>
           <Button
             variant="ghost"
@@ -627,7 +640,7 @@ export function SettingsView() {
 
         <div className="flex flex-1 min-h-0 flex-col md:flex-row">
           {/* Left Navigation */}
-          <nav className="flex md:flex-col gap-1 border-b md:border-b-0 md:border-r border-border/40 p-2.5 md:w-48 shrink-0 overflow-x-auto md:overflow-visible">
+          <nav className="flex md:flex-col gap-1 border-b md:border-b-0 md:border-r border-border/60 bg-card/55 p-2.5 md:w-48 shrink-0 overflow-x-auto md:overflow-visible">
             {navItems.map(({ id, label, Icon, count }) => (
               <button
                 key={id}
@@ -976,6 +989,64 @@ export function SettingsView() {
                   </div>
                 </div>
 
+                {/* Default Generation Settings */}
+                <div className="border-t border-border/40 pt-4 space-y-3">
+                  <div>
+                    <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      Defaults for New Chats
+                    </h3>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Applied automatically when opening new tabs. Per-tab controls can still override these.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">
+                      Default System Prompt
+                    </label>
+                    <textarea
+                      value={defaultSettings?.systemPrompt ?? ''}
+                      onChange={(e) => setDefaultSettings({ systemPrompt: e.target.value })}
+                      placeholder="Optional custom instructions for new chats..."
+                      rows={3}
+                      className="w-full rounded-lg border border-border/60 bg-card/50 px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring resize-y"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-foreground">Default Temperature</span>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="font-mono text-[11px] font-medium text-muted-foreground"
+                          style={
+                            typeof defaultSettings?.temperature === 'number'
+                              ? { color: getTemperatureColor(defaultSettings.temperature / 2) }
+                              : undefined
+                          }
+                        >
+                          {typeof defaultSettings?.temperature === 'number'
+                            ? defaultSettings.temperature.toFixed(1)
+                            : 'Provider default'}
+                        </span>
+                        {typeof defaultSettings?.temperature === 'number' && (
+                          <button
+                            type="button"
+                            onClick={() => setDefaultSettings({ temperature: undefined })}
+                            className="text-[11px] text-muted-foreground hover:text-foreground underline"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <TemperatureBar
+                      value={defaultSettings?.temperature}
+                      onChange={(next) => setDefaultSettings({ temperature: next })}
+                    />
+                  </div>
+                </div>
+
                 {/* Memories */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1054,27 +1125,104 @@ export function SettingsView() {
 
                   {filteredMemories.length > 0 && (
                     <div className="max-h-40 overflow-y-auto scrollbar-thin space-y-1.5 pr-1">
-                      {filteredMemories.map((item) => (
-                        <div
-                          key={item.id}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-border/40 bg-card/40 px-3 py-1.5 text-xs"
-                        >
-                          <div className="min-w-0 flex-1 flex items-center gap-2">
-                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground shrink-0">
-                              {item.category}
-                            </span>
-                            <span className="text-foreground truncate">{item.text}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => removeMemory(item.id)}
-                            className="text-muted-foreground hover:text-destructive p-0.5 shrink-0"
-                            title="Delete memory"
+                      {filteredMemories.map((item) => {
+                        const isEditing = editingMemoryId === item.id
+                        return (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-border/40 bg-card/40 px-3 py-1.5 text-xs"
                           >
-                            <X className="h-3.5 w-3.5" strokeWidth={1.7} />
-                          </button>
-                        </div>
-                      ))}
+                            <div className="min-w-0 flex-1 flex items-center gap-2">
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground shrink-0">
+                                {item.category}
+                              </span>
+                              {isEditing ? (
+                                <Input
+                                  autoFocus
+                                  value={editingMemoryText}
+                                  onChange={(e) => setEditingMemoryText(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && editingMemoryText.trim()) {
+                                      e.preventDefault()
+                                      updateMemory(item.id, editingMemoryText.trim())
+                                      setEditingMemoryId(null)
+                                      setEditingMemoryText('')
+                                    } else if (e.key === 'Escape') {
+                                      setEditingMemoryId(null)
+                                      setEditingMemoryText('')
+                                    }
+                                  }}
+                                  className="h-6 flex-1 text-xs bg-background/80 px-2"
+                                />
+                              ) : (
+                                <span
+                                  onDoubleClick={() => {
+                                    setEditingMemoryId(item.id)
+                                    setEditingMemoryText(item.text)
+                                  }}
+                                  className="text-foreground truncate cursor-text"
+                                  title="Double-click or click edit to update"
+                                >
+                                  {item.text}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              {isEditing ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={!editingMemoryText.trim()}
+                                    onClick={() => {
+                                      if (!editingMemoryText.trim()) return
+                                      updateMemory(item.id, editingMemoryText.trim())
+                                      setEditingMemoryId(null)
+                                      setEditingMemoryText('')
+                                    }}
+                                    className="text-muted-foreground hover:text-foreground p-0.5 disabled:opacity-40"
+                                    title="Save memory"
+                                  >
+                                    <Check className="h-3.5 w-3.5" strokeWidth={1.8} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingMemoryId(null)
+                                      setEditingMemoryText('')
+                                    }}
+                                    className="text-muted-foreground hover:text-foreground p-0.5"
+                                    title="Cancel"
+                                  >
+                                    <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingMemoryId(item.id)
+                                      setEditingMemoryText(item.text)
+                                    }}
+                                    className="text-muted-foreground hover:text-foreground p-0.5"
+                                    title="Edit memory"
+                                  >
+                                    <Pencil className="h-3 w-3" strokeWidth={1.7} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeMemory(item.id)}
+                                    className="text-muted-foreground hover:text-destructive p-0.5"
+                                    title="Delete memory"
+                                  >
+                                    <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
                   )}
                 </div>
@@ -1230,57 +1378,99 @@ export function SettingsView() {
                           className={cn(
                             'group relative flex flex-col gap-2 rounded-xl border p-2.5 text-left transition-all',
                             isActive
-                              ? 'border-foreground bg-background shadow-sm ring-1 ring-foreground/20'
-                              : 'border-border/60 bg-background/50 hover:border-border hover:bg-background/80',
+                              ? 'border-primary/70 bg-background shadow-sm ring-1 ring-primary/25'
+                              : 'border-border/60 bg-background/50 hover:border-border hover:bg-background/85',
                           )}
                         >
-                          {/* Mini palette preview */}
+                          {/* Mini workspace preview */}
                           <div
-                            className="flex h-12 w-full flex-col justify-between rounded-lg border p-2"
+                            className="flex h-16 w-full flex-col justify-between overflow-hidden rounded-lg border p-2"
                             style={{
                               backgroundColor: swatch.bg,
                               borderColor: swatch.border,
                             }}
                           >
+                            {/* Top bar + accent dot */}
                             <div className="flex items-center justify-between">
-                              <span
-                                className="h-1.5 w-8 rounded-full opacity-90"
-                                style={{ backgroundColor: swatch.fg }}
-                              />
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full opacity-40"
+                                  style={{ backgroundColor: swatch.muted }}
+                                />
+                                <span
+                                  className="h-1.5 w-7 rounded-full opacity-85"
+                                  style={{ backgroundColor: swatch.fg }}
+                                />
+                              </div>
                               <span
                                 className="h-2 w-2 rounded-full"
                                 style={{ backgroundColor: swatch.accent }}
                               />
                             </div>
+
+                            {/* Simulated prompt + assistant prose */}
+                            <div className="space-y-1">
+                              <div className="flex justify-end">
+                                <span
+                                  className="h-2 w-10 rounded-full opacity-85"
+                                  style={{ backgroundColor: swatch.accent }}
+                                />
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className="h-1 w-12 rounded-full opacity-60"
+                                  style={{ backgroundColor: swatch.fg }}
+                                />
+                                <span
+                                  className="h-1 w-5 rounded-full opacity-35"
+                                  style={{ backgroundColor: swatch.muted }}
+                                />
+                              </div>
+                            </div>
+
+                            {/* Elevated composer bar */}
                             <div
-                              className="flex h-4 w-full items-center gap-1 rounded border px-1.5"
+                              className="flex h-3.5 w-full items-center justify-between rounded border px-1.5"
                               style={{
-                                backgroundColor: swatch.card,
+                                backgroundColor: swatch.popover,
                                 borderColor: swatch.border,
                               }}
                             >
                               <span
-                                className="h-1 w-6 rounded-full opacity-55"
-                                style={{ backgroundColor: swatch.fg }}
+                                className="h-1 w-8 rounded-full opacity-45"
+                                style={{ backgroundColor: swatch.muted }}
                               />
                               <span
-                                className="h-1 w-3 rounded-full opacity-35"
-                                style={{ backgroundColor: swatch.fg }}
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: swatch.accent }}
                               />
                             </div>
                           </div>
 
                           <div className="flex items-start justify-between gap-1 px-0.5">
                             <div className="min-w-0">
-                              <div className="text-xs font-medium text-foreground truncate">
-                                {item.name}
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-medium text-foreground truncate">
+                                  {item.name}
+                                </span>
+                                {item.signature && (
+                                  <span className="rounded bg-primary/15 px-1 py-[1px] text-[9px] font-medium text-primary shrink-0">
+                                    Signature
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[10px] text-muted-foreground truncate">
                                 {item.description}
                               </div>
                             </div>
                             {isActive && (
-                              <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
+                              <span
+                                className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+                                style={{
+                                  backgroundColor: swatch.accent,
+                                  color: swatch.bg,
+                                }}
+                              >
                                 <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
                               </span>
                             )}
@@ -1400,6 +1590,137 @@ export function SettingsView() {
                 </div>
               </div>
             )}
+
+            {activeSection === 'about' && (() => {
+              const isTauri =
+                typeof window !== 'undefined' &&
+                Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+              const runtimeLabel = isTauri ? 'Tauri Desktop' : 'Web'
+              const backendLabel =
+                backendOnline === true
+                  ? 'Connected'
+                  : backendOnline === false
+                    ? 'Offline'
+                    : backendSynced
+                      ? 'Synced'
+                      : 'Checking...'
+              const totalTabs = sessions.reduce((sum, s) => sum + (s.tabs?.length ?? 0), 0)
+              const totalMessages = sessions.reduce(
+                (sum, s) => sum + s.tabs.reduce((tSum, t) => tSum + (t.messages?.length ?? 0), 0),
+                0,
+              )
+
+              const metaRows = [
+                { label: 'Version', value: '0.1.0' },
+                { label: 'Runtime', value: runtimeLabel },
+                { label: 'Backend', value: backendLabel },
+                { label: 'Storage', value: 'SQLite + IndexedDB' },
+                { label: 'Stack', value: 'Next.js 15 · FastAPI' },
+                { label: 'Local data', value: `${sessions.length} sessions · ${totalTabs} tabs · ${totalMessages} msgs` },
+              ]
+
+              const shortcuts = [
+                { label: 'Search chats', keys: '⌘K' },
+                { label: 'Sessions', keys: '⌘/' },
+                { label: 'New tab', keys: '⌘N' },
+                { label: 'Settings', keys: '⌘,' },
+                { label: 'Copy last reply', keys: '⌘⇧C' },
+                { label: 'Stop streaming', keys: 'Esc' },
+              ]
+
+              const handleCopySystemInfo = async () => {
+                const lines = [
+                  'Holocron v0.1.0',
+                  `Runtime: ${runtimeLabel}`,
+                  `Backend: ${backendLabel}`,
+                  `Theme: ${themePreset} (${resolvedTheme || theme || 'system'})`,
+                  `Sessions: ${sessions.length} | Tabs: ${totalTabs} | Messages: ${totalMessages}`,
+                  `Memories: ${memories.length} | Knowledge docs: ${ragDocuments.length}`,
+                ].join('\n')
+                try {
+                  await navigator.clipboard.writeText(lines)
+                  setCopiedAboutInfo(true)
+                  setTimeout(() => setCopiedAboutInfo(false), 1800)
+                } catch {
+                  // Ignore clipboard failures
+                }
+              }
+
+              return (
+                <div className="space-y-5">
+                  <div className="flex items-start justify-between gap-4 border-b border-border/40 pb-5">
+                    <div className="flex items-center gap-3.5">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-card/60">
+                        <HolocronLogo className="h-6 w-6 text-foreground" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-base font-semibold tracking-tight text-foreground">
+                            Holocron
+                          </h3>
+                          <span className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            v0.1.0
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          Local-first, multi-provider AI workspace.
+                        </p>
+                      </div>
+                    </div>
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={handleCopySystemInfo}
+                      className="h-7 shrink-0 gap-1.5 px-2.5 text-[11px]"
+                    >
+                      {copiedAboutInfo ? (
+                        <>
+                          <Check className="h-3 w-3" strokeWidth={1.8} />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" strokeWidth={1.7} />
+                          Copy info
+                        </>
+                      )}
+                    </Button>
+                  </div>
+
+                  <div className="divide-y divide-border/35 rounded-xl border border-border/50 bg-card/30">
+                    {metaRows.map((row) => (
+                      <div
+                        key={row.label}
+                        className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-xs"
+                      >
+                        <span className="text-muted-foreground">{row.label}</span>
+                        <span className="font-mono text-[11px] text-foreground">{row.value}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      Keyboard Shortcuts
+                    </h4>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {shortcuts.map((sc) => (
+                        <div
+                          key={sc.label}
+                          className="flex items-center justify-between rounded-lg border border-border/40 bg-card/30 px-3 py-2 text-xs"
+                        >
+                          <span className="text-muted-foreground">{sc.label}</span>
+                          <kbd className="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/90">
+                            {sc.keys}
+                          </kbd>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         </div>
       </div>

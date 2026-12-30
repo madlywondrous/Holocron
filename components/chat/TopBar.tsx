@@ -54,7 +54,7 @@ export function TopBar() {
   return (
     <header
       data-tauri-drag-region
-      className="sticky top-0 z-30 border-b border-border/40 bg-background/90 backdrop-blur-xl select-none"
+      className="sticky top-0 z-30 border-b border-border/70 bg-card/90 backdrop-blur-xl select-none"
     >
       <div
         data-tauri-drag-region
@@ -104,7 +104,7 @@ export function TopBar() {
               <button
                 type="button"
                 onClick={handleOpenSearch}
-                className={`flex w-40 sm:w-52 items-center gap-2 rounded-md border border-border/60 bg-secondary/70 px-2.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors ${
+                className={`flex w-40 sm:w-52 items-center gap-2 rounded-md border border-border/70 bg-background/70 px-2.5 text-xs text-muted-foreground hover:border-primary/40 hover:bg-background hover:text-foreground transition-colors ${
                   isTauri ? 'h-6 text-[11px]' : 'h-7'
                 }`}
                 title="Search (⌘K)"

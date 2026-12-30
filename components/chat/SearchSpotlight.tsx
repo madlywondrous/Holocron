@@ -201,7 +201,7 @@ export function SearchSpotlight() {
     <div className="spotlight-overlay">
       <div className="spotlight-backdrop" onClick={() => setShowSearchPalette(false)} />
 
-      <div className="spotlight-panel overflow-hidden rounded-2xl border-border/70 bg-background/95 backdrop-blur-xl">
+      <div className="spotlight-panel overflow-hidden rounded-2xl border-border/80 bg-popover/95 backdrop-blur-xl">
         <div className="border-b border-border/60 bg-background px-4 py-3.5">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/70" strokeWidth={1.7} />

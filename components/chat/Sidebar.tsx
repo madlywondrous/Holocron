@@ -99,7 +99,7 @@ export function Sidebar() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden border-r border-border/40 bg-card/30">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden border-r border-border/70 bg-card">
       <div className="flex items-center justify-between px-2.5 py-2.5 shrink-0 gap-1.5">
         <Button
           variant="secondary"
@@ -142,7 +142,7 @@ export function Sidebar() {
                 className={cn(
                   'group relative flex h-8 w-full items-center gap-1 rounded-lg pl-2.5 pr-1 text-[13px] transition-colors',
                   isActive
-                    ? 'bg-secondary/80 font-medium text-foreground'
+                    ? 'bg-secondary font-medium text-foreground shadow-sm'
                     : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                 )}
               >
@@ -174,7 +174,7 @@ export function Sidebar() {
                 </button>
 
                 {isMenuOpen && (
-                  <div className="absolute right-1 top-full z-40 mt-1 w-40 rounded-xl border border-border/70 bg-background/95 p-1 shadow-xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150">
+                  <div className="absolute right-1 top-full z-40 mt-1 w-40 rounded-xl border border-border/80 bg-popover/95 p-1 shadow-xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150">
                     <button
                       type="button"
                       onClick={(e) => {

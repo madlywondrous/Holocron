@@ -5,12 +5,12 @@ import { SettingsView } from '@/components/chat/SettingsView'
 import { SessionsSpotlight } from '@/components/chat/SessionsSpotlight'
 import { SearchSpotlight } from '@/components/chat/SearchSpotlight'
 import { TopBar } from '@/components/chat/TopBar'
-import { ChatTimeline } from '@/components/chat/ChatTimeline'
 import { ToastContainer, useToast } from '@/components/ui/toast'
+import { getMessageText } from '@/lib/chat'
 import { useChatStore } from '@/lib/store'
 import { hasConfiguredProvider, useAPIKeyStore } from '@/lib/api-key-store'
 import { cn } from '@/lib/utils'
-import { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 
 const ToastContext = createContext<ReturnType<typeof useToast> | null>(null)
 
@@ -22,22 +22,8 @@ export function useAppToast() {
   return context
 }
 
-// Timeline context to share state between MainLayout and ChatContainer
-const TimelineContext = createContext<{
-  showTimeline: boolean
-  toggleTimeline: () => void
-} | null>(null)
-
-export function useTimeline() {
-  const context = useContext(TimelineContext)
-  if (!context) {
-    throw new Error('useTimeline must be used within MainLayout')
-  }
-  return context
-}
-
 export function MainLayout({ children }: { children: React.ReactNode }) {
-  const { sidebarCollapsed, setSidebarCollapsed, showSettings, setShowSettings, setShowSearchPalette, setShowSessionPalette, showSearchPalette, showSessionPalette, activeSessionId, sessions, hydrated: chatHydrated, syncWithBackend } = useChatStore()
+  const { sidebarCollapsed, showSettings, setShowSettings, setShowSearchPalette, setShowSessionPalette, showSearchPalette, showSessionPalette, hydrated: chatHydrated, syncWithBackend } = useChatStore()
   const isConfigured = useAPIKeyStore(hasConfiguredProvider)
   const keysHydrated = useAPIKeyStore((s) => s.hydrated)
   const effectiveSidebarCollapsed = !keysHydrated || !isConfigured || sidebarCollapsed
@@ -47,20 +33,6 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
     if (!chatHydrated) return
     void syncWithBackend()
   }, [chatHydrated, syncWithBackend])
-  const [isHoveringEdge, setIsHoveringEdge] = useState(false)
-  const [showTimeline, setShowTimeline] = useState(false)
-  const [sidebarOpenedByHover, setSidebarOpenedByHover] = useState(false)
-  const hoverTimerRef = useRef<NodeJS.Timeout | null>(null)
-  const closeTimerRef = useRef<NodeJS.Timeout | null>(null)
-  const lastMoveTime = useRef(0)
-
-  const activeSession = sessions.find(s => s.id === activeSessionId)
-  const activeTabId = activeSession?.activeTabId
-
-  // Reset hover state when sidebar is manually toggled
-  useEffect(() => {
-    setSidebarOpenedByHover(false)
-  }, [sidebarCollapsed])
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -68,7 +40,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
       const isMod = e.metaKey || e.ctrlKey
 
       // ⌘K — toggle search
-      if (isMod && e.key === 'k') {
+      if (isMod && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setShowSessionPalette(false)
         setShowSettings(false)
@@ -83,6 +55,46 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
         setShowSettings(false)
         setShowSessionPalette(!showSessionPalette)
         return
+      }
+
+      // ⌘, — toggle settings
+      if (isMod && e.key === ',') {
+        e.preventDefault()
+        setShowSearchPalette(false)
+        setShowSessionPalette(false)
+        setShowSettings(!showSettings)
+        return
+      }
+
+      // ⌘N — new chat tab in active session
+      if (isMod && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        const state = useChatStore.getState()
+        if (isConfigured && state.activeSessionId) {
+          e.preventDefault()
+          state.createTab(state.activeSessionId, 'New Tab')
+          return
+        }
+      }
+
+      // ⌘⇧C — copy last assistant reply
+      if (isMod && e.shiftKey && e.key.toLowerCase() === 'c') {
+        const state = useChatStore.getState()
+        const session = state.sessions.find((s) => s.id === state.activeSessionId)
+        const tab = session?.tabs.find((t) => t.id === session.activeTabId)
+        const lastAssistant = tab?.messages
+          ? [...tab.messages].reverse().find((m) => m.role === 'assistant')
+          : undefined
+        if (lastAssistant) {
+          const text = getMessageText(lastAssistant)
+          if (text) {
+            e.preventDefault()
+            void navigator.clipboard
+              .writeText(text)
+              .then(() => toast.addToast('Copied', 'success'))
+              .catch(() => toast.addToast('Copy failed', 'error'))
+            return
+          }
+        }
       }
 
       // Escape — close any open overlay (unless a child confirmation/rename dialog is open)
@@ -107,123 +119,32 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [showSettings, showSearchPalette, showSessionPalette, setShowSettings, setShowSearchPalette, setShowSessionPalette])
-
-  // Hover to open sidebar — throttled mousemove (disabled until configured)
-  const handleMouseMove = useCallback((e: MouseEvent) => {
-    if (!keysHydrated || !isConfigured) return
-    const now = Date.now()
-    if (now - lastMoveTime.current < 32) {
-      return // ~30fps throttle
-    }
-    lastMoveTime.current = now
-
-    const currentCollapsed = useChatStore.getState().sidebarCollapsed
-
-    if (currentCollapsed) {
-      if (e.clientX < 15) {
-        setIsHoveringEdge(true)
-        if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current)
-        hoverTimerRef.current = setTimeout(() => {
-          setSidebarOpenedByHover(true)
-          setSidebarCollapsed(false)
-        }, 200)
-      } else if (e.clientX > 20) {
-        setIsHoveringEdge(false)
-        if (hoverTimerRef.current) {
-          clearTimeout(hoverTimerRef.current)
-          hoverTimerRef.current = null
-        }
-      }
-    } else if (sidebarOpenedByHover && e.clientX > 280) {
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
-      closeTimerRef.current = setTimeout(() => {
-        setSidebarOpenedByHover(false)
-        setSidebarCollapsed(true)
-      }, 300)
-    } else if (sidebarOpenedByHover && e.clientX < 280) {
-      if (closeTimerRef.current) {
-        clearTimeout(closeTimerRef.current)
-        closeTimerRef.current = null
-      }
-    }
-  }, [sidebarOpenedByHover, setSidebarCollapsed, keysHydrated, isConfigured])
-
-  useEffect(() => {
-    window.addEventListener('mousemove', handleMouseMove)
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove)
-      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current)
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
-    }
-  }, [handleMouseMove])
+  }, [isConfigured, toast, showSettings, showSearchPalette, showSessionPalette, setShowSettings, setShowSearchPalette, setShowSessionPalette])
 
   return (
     <ToastContext.Provider value={toast}>
-      <TimelineContext.Provider
-        value={{ showTimeline, toggleTimeline: () => setShowTimeline((prev) => !prev) }}
-      >
-        <div className="flex h-dvh flex-col bg-background overflow-hidden">
-          {/* Hover indicator for collapsed sidebar */}
-          {isConfigured && sidebarCollapsed && isHoveringEdge && (
-            <div className="fixed left-0 top-0 bottom-0 w-1 bg-primary/50 z-40 transition-opacity" />
-          )}
+      <div className="flex h-dvh flex-col bg-background overflow-hidden">
+        <TopBar />
+        <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
+        <SettingsView />
+        <SessionsSpotlight />
+        <SearchSpotlight />
 
-          <TopBar />
-          <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
-          <SettingsView />
-          <SessionsSpotlight />
-          <SearchSpotlight />
+        <div className="flex flex-1 overflow-hidden min-h-0">
+          <aside
+            className={cn(
+              'transition-[width] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden flex-shrink-0 min-h-0',
+              effectiveSidebarCollapsed ? 'w-0' : 'w-[260px]'
+            )}
+          >
+            <Sidebar />
+          </aside>
 
-          <div className="flex flex-1 overflow-hidden min-h-0">
-            <aside
-              className={cn(
-                'transition-[width] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden flex-shrink-0 min-h-0',
-                effectiveSidebarCollapsed ? 'w-0' : 'w-[260px]'
-              )}
-              onMouseEnter={() => {
-                // Cancel any pending close timer when entering sidebar
-                if (closeTimerRef.current) {
-                  clearTimeout(closeTimerRef.current)
-                  closeTimerRef.current = null
-                }
-              }}
-              onMouseLeave={() => {
-                // Start close timer when leaving sidebar (only if opened by hover)
-                if (sidebarOpenedByHover) {
-                  if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
-                  closeTimerRef.current = setTimeout(() => {
-                    setSidebarOpenedByHover(false)
-                    setSidebarCollapsed(true)
-                  }, 300)
-                }
-              }}
-            >
-              <Sidebar />
-            </aside>
-
-            <main className="flex-1 flex flex-col min-w-0 min-h-0 bg-background overflow-hidden relative transition-all duration-300">
-              {children}
-            </main>
-
-            {/* Timeline as a flex column on the right */}
-            <aside
-              className={cn(
-                'transition-[width,opacity] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden flex-shrink-0 min-h-0 border-l border-border/50',
-                isConfigured && showTimeline ? 'w-60 opacity-100' : 'w-0 opacity-0'
-              )}
-            >
-              {/* Only render timeline if we have an active session and tab */}
-              {activeSessionId && activeTabId && (
-                <ChatTimeline
-                  sessionId={activeSessionId}
-                  tabId={activeTabId}
-                />
-              )}
-            </aside>
-          </div>
+          <main className="flex-1 flex flex-col min-w-0 min-h-0 bg-background overflow-hidden relative transition-all duration-300">
+            {children}
+          </main>
         </div>
-      </TimelineContext.Provider>
+      </div>
     </ToastContext.Provider>
   )
 }

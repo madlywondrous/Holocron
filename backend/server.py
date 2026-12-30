@@ -25,6 +25,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from backend.audio_transcribe import transcribe_audio
 from backend.chat_db import CHAT_STORE
 from backend.llm_engine import (
     generate_conversation_title,
@@ -242,29 +243,6 @@ def prepare_chat_request(body: Dict[str, Any]) -> Dict[str, Any]:
         "Use concise markdown and short paragraphs when helpful."
     )
 
-    response_mode = str(body.get("responseMode") or "").strip().lower()
-    if response_mode == "brief":
-        system_prompt += (
-            "\n\n### Response Mode: Brief (STRICT)\n"
-            "Give ONLY the direct, high-signal answer in 2–4 short sentences (or up to 3 brief bullets). "
-            "No section headings, no long analogies, no preamble, no recap, and no follow-up questions."
-        )
-    elif response_mode == "guided":
-        system_prompt += (
-            "\n\n### Response Mode: Guided (STRICT — ONE STEP AT A TIME)\n"
-            "You are walking the user through this topic one bite-sized step at a time. "
-            "In 1 short sentence, name the total number of steps if helpful (e.g., 'Let's take this in 3 quick steps.'). "
-            "Then explain **ONLY the single current step** in 2–4 clear sentences. "
-            "STOP IMMEDIATELY after this step. Do NOT preview, list, or explain later steps. "
-            "End with one short line inviting the user to continue or ask about this step."
-        )
-    elif response_mode == "deep":
-        system_prompt += (
-            "\n\n### Response Mode: Deep\n"
-            "Give a thorough, structured, comprehensive breakdown with clear headings, analogies, "
-            "concrete examples, trade-offs, and key edge cases."
-        )
-
     if matched_memories:
         mem_bullet_list = "\n".join(f"- {m}" for m in matched_memories)
         system_prompt += (
@@ -329,7 +307,7 @@ class HolocronRequestHandler(BaseHTTPRequestHandler):
             o.strip()
             for o in os.environ.get(
                 "HOLOCRON_ALLOWED_ORIGINS",
-                "http://localhost:3000,http://127.0.0.1:3000",
+                "http://localhost:3000,http://127.0.0.1:3000,tauri://localhost,http://tauri.localhost,https://tauri.localhost",
             ).split(",")
             if o.strip()
         }
@@ -575,6 +553,18 @@ class HolocronRequestHandler(BaseHTTPRequestHandler):
                     else CHAT_STORE.merge_sessions(sessions)
                 )
                 self._send_json({"ok": True, "stats": stats, "sessions": CHAT_STORE.list_sessions()})
+                return
+
+            if path == "/v1/audio/transcribe":
+                result = transcribe_audio(
+                    provider=str(body.get("provider") or ""),
+                    api_key=str(body.get("apiKey") or ""),
+                    audio_base64=str(body.get("audioBase64") or ""),
+                    media_type=str(body.get("mediaType") or "audio/webm"),
+                    filename=str(body.get("filename") or "recording.webm"),
+                    base_url=str(body.get("baseUrl") or "") or None,
+                )
+                self._send_json(result, status=200 if result.get("ok") else 400)
                 return
 
             if path == "/v1/chats/search":

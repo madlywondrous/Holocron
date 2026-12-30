@@ -9,6 +9,7 @@ import { ProviderLogoStrip } from '@/components/ui/provider-logos'
 import { ProviderSelect } from '@/components/ui/provider-select'
 import { useChat } from '@/hooks/useChat'
 import { useChatStore } from '@/lib/store'
+import { apiUrl } from '@/lib/api-url'
 import { matchesShortcut, useShortcutsStore } from '@/lib/shortcuts-store'
 import { useAPIKeyStore } from '@/lib/api-key-store'
 import { getModelInfo } from '@/lib/models'
@@ -136,7 +137,7 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
     setQuickError(null)
 
     try {
-      const res = await fetch('/api/models/verify', {
+      const res = await fetch(apiUrl('/api/models/verify'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -182,7 +183,7 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
       // Automatically probe up to 15 top models in the background and hide any without access/quota
       const probeModelIds = data.models.slice(0, 15).map((m: { id: string }) => m.id)
       if (probeModelIds.length > 0) {
-        fetch('/api/models/probe', {
+        fetch(apiUrl('/api/models/probe'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -358,8 +359,6 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
             modelId={tab.model}
             availableModels={models}
             isLoading={isLoading}
-            responseMode={tab.settings?.responseMode ?? 'brief'}
-            onQuickReply={(text) => sendMessage(text)}
             onDeleteTurn={deleteTurn}
             onRegenerateResponse={regenerateResponse}
             onSwitchMessageVersion={switchMessageVersion}

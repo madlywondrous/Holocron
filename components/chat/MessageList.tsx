@@ -18,7 +18,7 @@ import {
 import type { ChatMessage, ChatMessageUsage } from '@/lib/chat'
 import { getMessageText, getMessageTimestamp } from '@/lib/chat'
 import { formatContextWindow, getModelInfo, getModelSpecs, type ModelInfo } from '@/lib/models'
-import { useChatStore, type ResponseMode } from '@/lib/store'
+import { useChatStore } from '@/lib/store'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { useAppToast } from './MainLayout'
@@ -31,8 +31,6 @@ interface MessageListProps {
   modelId: string
   availableModels?: ModelInfo[]
   isLoading: boolean
-  responseMode?: ResponseMode
-  onQuickReply?: (text: string) => void
   onDeleteTurn?: (messageIds: string[]) => void
   onRegenerateResponse?: (messageId?: string) => void
   onSwitchMessageVersion?: (messageId: string, delta: number) => void
@@ -98,8 +96,6 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
     modelId,
     availableModels,
     isLoading,
-    responseMode,
-    onQuickReply,
     onDeleteTurn,
     onRegenerateResponse,
     onSwitchMessageVersion,
@@ -350,9 +346,6 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
                   tabTotalCost={tabTotals.totalCost}
                   tabTotalTokens={tabTotals.totalTokens}
                   isLoading={isLoading && pairIndex === pairs.length - 1}
-                  isLatest={pairIndex === pairs.length - 1}
-                  responseMode={responseMode}
-                  onQuickReply={onQuickReply}
                   onDeleteTurn={onDeleteTurn}
                   onRegenerateResponse={onRegenerateResponse}
                   onSwitchMessageVersion={onSwitchMessageVersion}
@@ -391,9 +384,6 @@ interface ConversationPairCardProps {
   tabTotalCost: number | null
   tabTotalTokens: number
   isLoading: boolean
-  isLatest: boolean
-  responseMode?: ResponseMode
-  onQuickReply?: (text: string) => void
   messageIds: string[]
   onDeleteTurn?: (messageIds: string[]) => void
   onRegenerateResponse?: (messageId?: string) => void
@@ -410,9 +400,6 @@ const ConversationPairCard = React.memo(function ConversationPairCard({
   tabTotalCost,
   tabTotalTokens,
   isLoading,
-  isLatest,
-  responseMode,
-  onQuickReply,
   messageIds,
   onDeleteTurn,
   onRegenerateResponse,
@@ -653,42 +640,25 @@ const ConversationPairCard = React.memo(function ConversationPairCard({
                   ))}
                 </div>
               )}
-
-              {assistantMessage && isLatest && !isLoading && responseMode === 'guided' && onQuickReply && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => onQuickReply('Continue to the next step.')}
-                    className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-card/60 px-2.5 py-1 text-[11px] font-medium text-foreground/85 transition-colors hover:border-primary/50 hover:bg-card hover:text-foreground"
-                  >
-                    <span>Next step</span>
-                    <ChevronRight className="h-3 w-3 opacity-70" strokeWidth={1.8} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onQuickReply('Explain that step in more detail with a concrete example.')}
-                    className="inline-flex items-center gap-1 rounded-full border border-border/50 bg-transparent px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted/40 hover:text-foreground"
-                  >
-                    <span>Go deeper</span>
-                  </button>
-                </div>
-              )}
             </div>
           )}
 
           {(assistantMessage || (!isLoading && userMessage)) && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-medium text-muted-foreground/85">{modelLabel}</span>
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-[11px] font-medium text-muted-foreground/85">{modelLabel}</span>
 
                 {usage && (
-                  <TurnTelemetryBadge
-                    usage={usage}
-                    modelId={modelId}
-                    modelLabel={modelLabel}
-                    tabTotalCost={tabTotalCost}
-                    tabTotalTokens={tabTotalTokens}
-                  />
+                  <>
+                    <span className="text-[11px] text-muted-foreground/35 select-none">·</span>
+                    <TurnTelemetryBadge
+                      usage={usage}
+                      modelId={modelId}
+                      modelLabel={modelLabel}
+                      tabTotalCost={tabTotalCost}
+                      tabTotalTokens={tabTotalTokens}
+                    />
+                  </>
                 )}
 
                 {assistantMessage &&

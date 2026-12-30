@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useCallback } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, Download, WrapText } from 'lucide-react'
 import ReactMarkdown, { type Components, type Options as ReactMarkdownOptions } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -80,6 +80,93 @@ function extractTextContent(node: React.ReactNode): string {
   return ''
 }
 
+const LANG_EXT_MAP: Record<string, string> = {
+  javascript: 'js',
+  typescript: 'ts',
+  tsx: 'tsx',
+  jsx: 'jsx',
+  python: 'py',
+  bash: 'sh',
+  shell: 'sh',
+  sh: 'sh',
+  zsh: 'sh',
+  json: 'json',
+  yaml: 'yml',
+  yml: 'yml',
+  html: 'html',
+  css: 'css',
+  sql: 'sql',
+  rust: 'rs',
+  go: 'go',
+  markdown: 'md',
+  md: 'md',
+  text: 'txt',
+}
+
+function CodeBlock({ children }: { children: React.ReactNode }) {
+  const [wrapped, setWrapped] = useState(false)
+  const codeText = extractTextContent(children)
+  const language = extractCodeLanguage(children)
+
+  const handleDownload = useCallback(() => {
+    const ext = LANG_EXT_MAP[language.toLowerCase()] ?? 'txt'
+    const blob = new Blob([codeText], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `snippet.${ext}`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }, [codeText, language])
+
+  return (
+    <div className="my-4 overflow-hidden rounded-xl border border-border/60 bg-card/60">
+      <div className="flex items-center justify-between gap-2 border-b border-border/40 bg-muted/30 px-3 py-1.5">
+        <span className="font-mono text-[11px] text-muted-foreground lowercase">
+          {language}
+        </span>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setWrapped((prev) => !prev)}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors',
+              wrapped
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground',
+            )}
+            title={wrapped ? 'Disable word wrap' : 'Enable word wrap'}
+            aria-label="Toggle word wrap"
+            aria-pressed={wrapped}
+          >
+            <WrapText className="h-3 w-3" strokeWidth={1.6} />
+          </button>
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+            title="Download snippet"
+            aria-label="Download snippet"
+          >
+            <Download className="h-3 w-3" strokeWidth={1.6} />
+          </button>
+          <CodeBlockCopyButton code={codeText} />
+        </div>
+      </div>
+      <pre
+        className={cn(
+          '!my-0 !rounded-none !border-0 !bg-transparent p-3.5 font-mono text-[13px] leading-relaxed',
+          wrapped ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto',
+        )}
+      >
+        {children}
+      </pre>
+    </div>
+  )
+}
+
 const markdownComponents: Components = {
   h1: ({ children }) => <h1 className="first:mt-0 mb-2.5 mt-4 text-lg font-bold text-foreground">{children}</h1>,
   h2: ({ children }) => <h2 className="first:mt-0 mb-2 mt-3.5 text-base font-bold text-foreground">{children}</h2>,
@@ -106,23 +193,7 @@ const markdownComponents: Components = {
 
     return <input type={type} checked={checked} disabled={disabled} readOnly />
   },
-  pre: ({ children }) => {
-    const codeText = extractTextContent(children)
-    const language = extractCodeLanguage(children)
-    return (
-      <div className="my-4 overflow-hidden rounded-xl border border-border/60 bg-card/60">
-        <div className="flex items-center justify-between border-b border-border/40 bg-muted/30 px-3 py-1.5">
-          <span className="font-mono text-[11px] text-muted-foreground lowercase">
-            {language}
-          </span>
-          <CodeBlockCopyButton code={codeText} />
-        </div>
-        <pre className="!my-0 overflow-x-auto !rounded-none !border-0 !bg-transparent p-3.5 font-mono text-[13px] leading-relaxed">
-          {children}
-        </pre>
-      </div>
-    )
-  },
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
   code: ({ className, children }) => {
     if (!className) {
       return (

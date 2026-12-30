@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
-  BookOpen,
-  Brain,
   Check,
   ChevronDown,
+  Database,
   FileText,
   Folder,
   Image as ImageIcon,
@@ -28,6 +27,7 @@ import {
   type ModelInfo,
 } from '@/lib/models'
 import { useAPIKeyStore } from '@/lib/api-key-store'
+import { getTemperatureColor, TemperatureBar } from '@/components/ui/temperature-bar'
 import { useMemoryStore } from '@/lib/memory-store'
 import { useChatStore, type ChatTabSettings } from '@/lib/store'
 import { cn } from '@/lib/utils'
@@ -101,9 +101,7 @@ export const MessageInput = React.memo(function MessageInput({
   const memoryEnabled = useMemoryStore((s) => s.memoryEnabled)
   const setMemoryEnabled = useMemoryStore((s) => s.setMemoryEnabled)
   const ragEnabled = useMemoryStore((s) => s.ragEnabled)
-  const rawMemories = useMemoryStore((s) => s.memories)
   const rawRagDocs = useMemoryStore((s) => s.ragDocuments)
-  const memoryCount = Array.isArray(rawMemories) ? rawMemories.length : 0
   const ragDocCount = Array.isArray(rawRagDocs) ? rawRagDocs.length : 0
 
   const addFiles = (fileList: FileList | File[]) => {
@@ -316,12 +314,12 @@ export const MessageInput = React.memo(function MessageInput({
         className={cn(
           'group relative rounded-2xl border transition-all duration-200 focus-ring',
           floating
-            ? 'border-border/70 bg-card shadow-lg'
+            ? 'border-border/80 bg-card shadow-lg'
             : 'border-border bg-card shadow-sm',
           centered && 'shadow-lg',
           isDragging
-            ? 'border-foreground/50 ring-1 ring-foreground/20'
-            : 'hover:border-border focus-within:border-foreground/25',
+            ? 'border-primary/60 ring-1 ring-primary/25'
+            : 'hover:border-border focus-within:border-primary/45',
         )}
       >
         {isDragging && (
@@ -415,30 +413,33 @@ export const MessageInput = React.memo(function MessageInput({
           </div>
 
           {isLoading && onStop ? (
-            <button
-              type="button"
-              onClick={onStop}
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-destructive/80 text-destructive-foreground shadow-sm transition-all duration-200 hover:bg-destructive"
-              title="Stop generating"
-            >
-              <Square className="h-3.5 w-3.5 fill-current" />
-            </button>
+            <span className="holocron-stop-wrap">
+              <button
+                type="button"
+                onClick={onStop}
+                className="relative z-10 flex h-[29px] w-[29px] items-center justify-center rounded-[11.5px] bg-card text-foreground transition-colors hover:bg-secondary active:scale-95"
+                title="Stop generating (Esc)"
+                aria-label="Stop generating"
+              >
+                <Square className="h-3 w-3 fill-current" />
+              </button>
+            </span>
           ) : (
             <button
               type="submit"
               disabled={isLoading || (!inputValue.trim() && attachments.length === 0)}
               className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-xl font-medium transition-all duration-200',
+                'flex h-8 w-8 items-center justify-center rounded-xl font-medium',
                 (inputValue.trim() || attachments.length > 0) && !isLoading
-                  ? 'bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/90'
-                  : 'cursor-not-allowed bg-muted/60 text-muted-foreground',
+                  ? 'holocron-send-ready'
+                  : 'cursor-not-allowed bg-muted/70 text-muted-foreground transition-colors',
               )}
               title={isLoading ? 'Sending...' : 'Send message'}
             >
               {isLoading ? (
                 <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
               ) : (
-                <ArrowUp className="h-4 w-4" />
+                <ArrowUp className="holocron-send-arrow h-4 w-4" strokeWidth={2} />
               )}
             </button>
           )}
@@ -446,9 +447,10 @@ export const MessageInput = React.memo(function MessageInput({
 
         {/* Bottom Composer Bar */}
         {onModelChange && (
-          <div className="border-t border-border/40 bg-muted/20 px-3 py-1.5 rounded-b-2xl">
+          <div className="border-t border-border/40 bg-muted/20 px-2.5 py-1 rounded-b-2xl">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              {/* Left controls: Add context + Model picker */}
+              <div className="flex items-center gap-1 text-[11px] text-muted-foreground min-w-0">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -499,7 +501,7 @@ export const MessageInput = React.memo(function MessageInput({
                       setContextMenuOpen((prev) => !prev)
                     }}
                     className={cn(
-                      'inline-flex h-[26px] w-[26px] items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-40',
+                      'inline-flex h-[24px] w-[24px] items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-40',
                       contextMenuOpen && 'bg-muted/70 text-foreground',
                     )}
                     title="Add context"
@@ -511,11 +513,11 @@ export const MessageInput = React.memo(function MessageInput({
                   {contextMenuOpen && (
                     <div
                       className={cn(
-                        'absolute left-0 z-50 w-[212px] rounded-2xl border border-border/70 bg-background/95 p-1.5 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150',
-                        floating ? 'bottom-full mb-2.5' : 'top-full mt-2.5',
+                        'absolute left-0 z-50 w-[224px] rounded-xl border border-border/80 bg-popover/95 p-1.5 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150',
+                        floating ? 'bottom-full mb-2' : 'top-full mt-2',
                       )}
                     >
-                      <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground/80">
+                      <div className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-foreground/60">
                         Add Context
                       </div>
 
@@ -559,65 +561,82 @@ export const MessageInput = React.memo(function MessageInput({
                           <span>Folder</span>
                         </button>
                       </div>
+
+                      <div className="my-1 border-t border-border/40" />
+
+                      <div className="space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setContextMenuOpen(false)
+                            setShowSettings(true, 'memory')
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-muted/60 hover:text-foreground"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Database className="h-3.5 w-3.5 text-muted-foreground shrink-0" strokeWidth={1.6} />
+                            <span className="truncate">Knowledge Base</span>
+                          </span>
+                          <span className="text-[11px] font-mono text-foreground/65 shrink-0">
+                            {!ragEnabled
+                              ? 'Off'
+                              : ragDocCount > 0
+                                ? `${ragDocCount} doc${ragDocCount === 1 ? '' : 's'}`
+                                : 'Manage'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setMemoryEnabled(!memoryEnabled)}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-muted/60 hover:text-foreground"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              className="h-3.5 w-3.5 text-muted-foreground shrink-0"
+                              aria-hidden="true"
+                            >
+                              <path d="M9.5 18.5v2.5" />
+                              <path d="M12.5 18.2c.4 1.3 1.4 2.1 2.8 2.1 1.7 0 3.1-1.3 3.2-3 1.8-.6 3-2.3 3-4.2 0-1.6-.8-3-2.1-3.8-.3-2.6-2.5-4.6-5.2-4.6-1 0-1.9.3-2.7.8-.7-.6-1.7-1-2.8-1-2.3 0-4.2 1.8-4.4 4.1C3 9.7 2.2 11 2.2 12.5c0 2.4 1.9 4.4 4.3 4.5.7.9 1.8 1.5 3 1.5h3Z" />
+                              <path d="M8.5 9.8c1.1 0 2 .9 2 2" />
+                              <path d="M15.6 10.2c-.9.5-1.5 1.4-1.5 2.5" />
+                            </svg>
+                            <span className="truncate">Memory</span>
+                          </span>
+                          <span
+                            className={cn(
+                              'rounded px-1.5 py-0.5 text-[11px] font-mono shrink-0',
+                              memoryEnabled
+                                ? 'bg-primary/15 text-primary'
+                                : 'bg-muted/70 text-foreground/65',
+                            )}
+                          >
+                            {memoryEnabled ? 'On' : 'Off'}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowSettings(true, 'memory')}
-                  className={cn(
-                    'relative inline-flex h-[26px] w-[26px] items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground',
-                    ragEnabled && ragDocCount > 0 && 'text-foreground/85',
-                  )}
-                  title={
-                    ragDocCount > 0
-                      ? `Knowledge Base (${ragDocCount} doc${ragDocCount === 1 ? '' : 's'})`
-                      : 'Knowledge Base'
-                  }
-                  aria-label="Knowledge Base"
-                >
-                  <BookOpen className="h-3.5 w-3.5" strokeWidth={1.6} />
-                  {ragEnabled && ragDocCount > 0 && (
-                    <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setMemoryEnabled(!memoryEnabled)}
-                  className={cn(
-                    'relative inline-flex h-[26px] w-[26px] items-center justify-center rounded-lg transition-colors hover:bg-muted/60 hover:text-foreground',
-                    memoryEnabled ? 'text-foreground/85' : 'text-muted-foreground/60',
-                  )}
-                  title={
-                    memoryEnabled
-                      ? `Memory on${memoryCount > 0 ? ` (${memoryCount})` : ''} — click to turn off`
-                      : 'Memory off — click to turn on'
-                  }
-                  aria-label={memoryEnabled ? 'Disable memory' : 'Enable memory'}
-                  aria-pressed={memoryEnabled}
-                >
-                  <Brain className="h-3.5 w-3.5" strokeWidth={1.6} />
-                  {memoryEnabled && (
-                    <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  )}
-                </button>
-              </div>
-
-              {/* Right controls: Model Selector + Per-chat parameters */}
-              <div className="flex items-center gap-1.5">
                 {/* Model Selector Trigger & Popover */}
-                <div ref={pickerRef} className="relative">
+                <div ref={pickerRef} className="relative min-w-0">
                   <button
                     type="button"
                     disabled={isLoading}
                     onClick={() => {
+                      setContextMenuOpen(false)
                       setControlsOpen(false)
                       setPickerOpen((prev) => !prev)
                     }}
                     className={cn(
-                      'inline-flex h-[28px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground/85 transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-50',
+                      'inline-flex h-[26px] items-center gap-1 rounded-md px-1.5 text-xs font-medium text-foreground/90 transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-50',
                       pickerOpen && 'bg-muted/70 text-foreground',
                     )}
                     title={
@@ -626,12 +645,12 @@ export const MessageInput = React.memo(function MessageInput({
                         : 'Select model'
                     }
                   >
-                    <span className="truncate max-w-[160px] sm:max-w-[210px]">
+                    <span className="truncate max-w-[140px] sm:max-w-[200px]">
                       {activeModelInfo?.label ?? modelId ?? 'Select model'}
                     </span>
                     <ChevronDown
                       className={cn(
-                        'h-3 w-3 text-muted-foreground/70 transition-transform duration-150',
+                        'h-3 w-3 shrink-0 text-muted-foreground/70 transition-transform duration-150',
                         pickerOpen && 'rotate-180',
                       )}
                       strokeWidth={1.7}
@@ -641,8 +660,8 @@ export const MessageInput = React.memo(function MessageInput({
                   {pickerOpen && (
                     <div
                       className={cn(
-                        'absolute right-0 z-50 w-[304px] sm:w-[336px] rounded-2xl border border-border/70 bg-background/95 p-2 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150',
-                        floating ? 'bottom-full mb-2.5' : 'top-full mt-2.5',
+                        'absolute left-0 z-50 w-[308px] sm:w-[340px] rounded-xl border border-border/80 bg-popover/95 p-2 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150',
+                        floating ? 'bottom-full mb-2' : 'top-full mt-2',
                       )}
                     >
                       <div className="space-y-1.5 pb-2 border-b border-border/40">
@@ -839,6 +858,44 @@ export const MessageInput = React.memo(function MessageInput({
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Right controls: Response Pace · Per-chat parameters */}
+              <div className="flex items-center gap-1 shrink-0">
+                {/* Response Pace segmented toggle: Brief · Guided · Deep */}
+                <div
+                  role="group"
+                  aria-label="Response pace"
+                  className="inline-flex h-[26px] items-center rounded-lg bg-muted/45 p-0.5"
+                >
+                  {(
+                    [
+                      { id: 'brief', label: 'Brief', title: 'Direct, high-signal answer' },
+                      { id: 'guided', label: 'Guided', title: 'One step at a time with prompts' },
+                      { id: 'deep', label: 'Deep', title: 'Full comprehensive breakdown' },
+                    ] as const
+                  ).map((mode) => {
+                    const active = (tabSettings?.responseMode ?? 'brief') === mode.id
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        disabled={isLoading || !onUpdateSettings}
+                        onClick={() => onUpdateSettings?.({ responseMode: mode.id })}
+                        title={mode.title}
+                        aria-pressed={active}
+                        className={cn(
+                          'h-[22px] rounded-md px-2 text-[11px] font-medium leading-none transition-all disabled:opacity-45',
+                          active
+                            ? 'bg-background text-foreground shadow-sm'
+                            : 'text-foreground/65 hover:text-foreground',
+                        )}
+                      >
+                        {mode.label}
+                      </button>
+                    )
+                  })}
+                </div>
 
                 {/* Per-chat parameters */}
                 {onUpdateSettings && (
@@ -847,31 +904,32 @@ export const MessageInput = React.memo(function MessageInput({
                       type="button"
                       disabled={isLoading}
                       onClick={() => {
+                        setContextMenuOpen(false)
                         setPickerOpen(false)
                         setControlsOpen((prev) => !prev)
                       }}
                       aria-label="Parameters"
                       title="Parameters"
                       className={cn(
-                        'relative inline-flex h-[28px] w-[28px] items-center justify-center rounded-lg border border-border/50 bg-background/70 text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground disabled:opacity-50',
+                        'relative inline-flex h-[26px] w-[26px] items-center justify-center rounded-md border border-border/60 bg-background/80 text-foreground/75 transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground disabled:opacity-50',
                         controlsOpen && 'border-border bg-secondary text-foreground',
                       )}
                     >
-                      <Settings2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                      <Settings2 className="h-3.5 w-3.5" strokeWidth={1.65} />
                       {hasCustomControls && (
-                        <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-foreground" />
+                        <span className="absolute right-[3px] top-[3px] h-[5px] w-[5px] rounded-full bg-primary ring-[1.5px] ring-card" />
                       )}
                     </button>
 
                     {controlsOpen && (
                       <div
                         className={cn(
-                          'absolute right-0 z-50 w-[296px] rounded-2xl border border-border/70 bg-background/95 p-4 shadow-2xl backdrop-blur-xl space-y-4 text-left animate-in fade-in zoom-in-95 duration-150',
-                          floating ? 'bottom-full mb-2.5' : 'top-full mt-2.5',
+                          'absolute right-0 z-50 w-[268px] rounded-xl border border-border/80 bg-popover/95 p-3 shadow-2xl backdrop-blur-xl space-y-3 text-left animate-in fade-in zoom-in-95 duration-150',
+                          floating ? 'bottom-full mb-2' : 'top-full mt-2',
                         )}
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold tracking-wide text-foreground">
+                          <span className="text-xs font-semibold text-foreground">
                             Parameters
                           </span>
                           {hasCustomControls && (
@@ -885,7 +943,7 @@ export const MessageInput = React.memo(function MessageInput({
                                   thinkingEnabled: undefined,
                                 })
                               }
-                              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted/60 hover:text-foreground transition-colors"
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-foreground/70 hover:bg-muted/60 hover:text-foreground transition-colors"
                               title="Reset all"
                             >
                               <RotateCcw className="h-3 w-3" strokeWidth={1.7} />
@@ -895,52 +953,32 @@ export const MessageInput = React.memo(function MessageInput({
                         </div>
 
                         <div className="space-y-1.5">
-                          <label className="block text-[11px] text-muted-foreground">
-                            System prompt
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={tabSettings?.systemPrompt ?? ''}
-                            onChange={(e) =>
-                              onUpdateSettings({ systemPrompt: e.target.value || undefined })
-                            }
-                            placeholder="Optional instructions..."
-                            className="w-full resize-none rounded-xl border border-border/50 bg-muted/35 px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/60 outline-none transition-colors focus:border-border focus:bg-background"
-                          />
-                        </div>
-
-                        <div className="space-y-2">
                           <div className="flex items-center justify-between">
-                            <span className="text-[11px] text-muted-foreground">Temperature</span>
-                            <span className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                            <span className="text-[11px] font-medium text-foreground/75">Temperature</span>
+                            <span
+                              className="font-mono text-[11px] tabular-nums font-medium text-foreground"
+                              style={
+                                typeof tabSettings?.temperature === 'number'
+                                  ? { color: getTemperatureColor(tabSettings.temperature / 2) }
+                                  : undefined
+                              }
+                            >
                               {typeof tabSettings?.temperature === 'number'
                                 ? tabSettings.temperature.toFixed(1)
                                 : 'Auto'}
                             </span>
                           </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={2}
-                            step={0.1}
-                            value={typeof tabSettings?.temperature === 'number' ? tabSettings.temperature : 0.7}
-                            onChange={(e) =>
-                              onUpdateSettings({ temperature: Number(e.target.value) })
-                            }
-                            className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-muted accent-foreground"
+                          <TemperatureBar
+                            value={tabSettings?.temperature}
+                            onChange={(next) => onUpdateSettings({ temperature: next })}
                           />
-                          <div className="flex justify-between text-[10px] text-muted-foreground/60">
-                            <span>Precise</span>
-                            <span>Balanced</span>
-                            <span>Creative</span>
-                          </div>
                         </div>
 
-                        <div className="space-y-1.5">
-                          <span className="block text-[11px] text-muted-foreground">
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          <span className="text-[11px] font-medium text-foreground/75 shrink-0">
                             Max output
                           </span>
-                          <div className="grid grid-cols-4 gap-0.5 rounded-xl border border-border/50 bg-muted/35 p-0.5">
+                          <div className="inline-flex items-center rounded-md border border-border/65 bg-muted/45 p-0.5">
                             {[
                               { label: 'Auto', val: undefined },
                               { label: '1K', val: 1024 },
@@ -954,10 +992,10 @@ export const MessageInput = React.memo(function MessageInput({
                                   type="button"
                                   onClick={() => onUpdateSettings({ maxTokens: opt.val })}
                                   className={cn(
-                                    'rounded-lg py-1.5 text-[11px] font-mono transition-colors',
+                                    'h-[20px] rounded px-2 text-[11px] font-mono leading-none transition-colors',
                                     active
-                                      ? 'bg-foreground text-background shadow-sm'
-                                      : 'text-muted-foreground hover:text-foreground',
+                                      ? 'border border-border/80 bg-background text-foreground shadow-sm'
+                                      : 'border border-transparent text-foreground/65 hover:text-foreground',
                                   )}
                                 >
                                   {opt.label}
@@ -967,9 +1005,9 @@ export const MessageInput = React.memo(function MessageInput({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between pt-0.5">
-                          <span className="text-[11px] text-muted-foreground">Reasoning</span>
-                          <div className="flex items-center gap-0.5 rounded-xl border border-border/50 bg-muted/35 p-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-foreground/75">Reasoning</span>
+                          <div className="inline-flex items-center rounded-md border border-border/65 bg-muted/45 p-0.5">
                             {[
                               { label: 'Auto', val: undefined },
                               { label: 'Off', val: false },
@@ -981,10 +1019,10 @@ export const MessageInput = React.memo(function MessageInput({
                                   type="button"
                                   onClick={() => onUpdateSettings({ thinkingEnabled: opt.val })}
                                   className={cn(
-                                    'rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors',
+                                    'h-[20px] rounded px-2.5 text-[11px] font-medium leading-none transition-colors',
                                     active
-                                      ? 'bg-foreground text-background shadow-sm'
-                                      : 'text-muted-foreground hover:text-foreground',
+                                      ? 'border border-border/80 bg-background text-foreground shadow-sm'
+                                      : 'border border-transparent text-foreground/65 hover:text-foreground',
                                   )}
                                 >
                                   {opt.label}
@@ -992,6 +1030,21 @@ export const MessageInput = React.memo(function MessageInput({
                               )
                             })}
                           </div>
+                        </div>
+
+                        <div className="border-t border-border/45 pt-2.5 space-y-1">
+                          <label className="block text-[11px] font-medium text-foreground/75">
+                            System prompt
+                          </label>
+                          <textarea
+                            rows={1}
+                            value={tabSettings?.systemPrompt ?? ''}
+                            onChange={(e) =>
+                              onUpdateSettings({ systemPrompt: e.target.value || undefined })
+                            }
+                            placeholder="Optional instructions..."
+                            className="w-full resize-none rounded-md border border-border/50 bg-transparent px-2 py-1.5 text-xs leading-snug text-foreground placeholder:text-foreground/40 outline-none transition-colors focus:border-border focus:bg-background/50"
+                          />
                         </div>
                       </div>
                     )}

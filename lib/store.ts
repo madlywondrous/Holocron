@@ -46,7 +46,7 @@ interface ChatStore {
   backendSynced: boolean
   sidebarCollapsed: boolean
   showSettings: boolean
-  settingsSection?: 'keys' | 'local' | 'memory' | 'appearance' | 'data' | 'about'
+  settingsSection?: 'keys' | 'local' | 'memory' | 'appearance' | 'shortcuts' | 'data' | 'about'
   showSessionPalette: boolean
   showSearchPalette: boolean
   pendingScrollMessageId: string | null
@@ -65,7 +65,7 @@ interface ChatStore {
   renameTab: (sessionId: string, tabId: string, newName: string) => void
   renameSession: (sessionId: string, newName: string) => void
   setSidebarCollapsed: (collapsed: boolean) => void
-  setShowSettings: (show: boolean, section?: 'keys' | 'local' | 'memory' | 'appearance' | 'data' | 'about') => void
+  setShowSettings: (show: boolean, section?: 'keys' | 'local' | 'memory' | 'appearance' | 'shortcuts' | 'data' | 'about') => void
   setShowSessionPalette: (show: boolean) => void
   setShowSearchPalette: (show: boolean) => void
   setPendingScrollMessageId: (messageId: string | null) => void

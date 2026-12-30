@@ -9,6 +9,7 @@ import { ProviderLogoStrip } from '@/components/ui/provider-logos'
 import { ProviderSelect } from '@/components/ui/provider-select'
 import { useChat } from '@/hooks/useChat'
 import { useChatStore } from '@/lib/store'
+import { matchesShortcut, useShortcutsStore } from '@/lib/shortcuts-store'
 import { useAPIKeyStore } from '@/lib/api-key-store'
 import { getModelInfo } from '@/lib/models'
 import { cn } from '@/lib/utils'
@@ -85,12 +86,17 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
     }
   }, [error])
 
-  // Escape stops active streaming when no modal/dialog overlay is open
+  // Stop streaming shortcut (respects custom binding; ignored while modal/dialog/recorder is open)
+  const stopStreamingBinding = useShortcutsStore((s) => s.bindings.stopStreaming)
   useEffect(() => {
     if (!isLoading) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      if (document.querySelector('[role="dialog"]') || document.querySelector('.spotlight-overlay')) {
+      if (!matchesShortcut(e, stopStreamingBinding)) return
+      if (
+        document.querySelector('[role="dialog"]') ||
+        document.querySelector('.spotlight-overlay') ||
+        document.querySelector('[data-recording-shortcut="true"]')
+      ) {
         return
       }
       e.preventDefault()
@@ -98,7 +104,7 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isLoading, stop])
+  }, [isLoading, stop, stopStreamingBinding])
 
   if (!tab) {
     return (

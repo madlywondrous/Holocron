@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { HolocronLogo } from '@/components/ui/holocron-logo'
 import { hasConfiguredProvider, useAPIKeyStore } from '@/lib/api-key-store'
 import { useChatStore } from '@/lib/store'
+import { formatShortcut, useShortcutsStore } from '@/lib/shortcuts-store'
 
 export function TopBar() {
   const sessions = useChatStore((s) => s.sessions)
@@ -21,6 +22,8 @@ export function TopBar() {
   const setShowSessionPalette = useChatStore((s) => s.setShowSessionPalette)
   const setShowSettings = useChatStore((s) => s.setShowSettings)
   const isConfigured = useAPIKeyStore(hasConfiguredProvider)
+  const searchBinding = useShortcutsStore((s) => s.bindings.search)
+  const searchShortcutLabel = formatShortcut(searchBinding)
   const [isTauri, setIsTauri] = useState(false)
 
   useEffect(() => {
@@ -107,13 +110,13 @@ export function TopBar() {
                 className={`flex w-40 sm:w-52 items-center gap-2 rounded-md border border-border/70 bg-background/70 px-2.5 text-xs text-muted-foreground hover:border-primary/40 hover:bg-background hover:text-foreground transition-colors ${
                   isTauri ? 'h-6 text-[11px]' : 'h-7'
                 }`}
-                title="Search (⌘K)"
+                title={`Search (${searchShortcutLabel})`}
                 aria-label="Search"
               >
                 <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
                 <span className="flex-1 text-left truncate">Search...</span>
                 <kbd className="hidden sm:inline rounded border border-border/60 bg-background/60 px-1 py-0.5 text-[10px] font-mono text-muted-foreground/80">
-                  ⌘K
+                  {searchShortcutLabel}
                 </kbd>
               </button>
             </>

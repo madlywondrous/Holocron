@@ -8,6 +8,7 @@ import { TopBar } from '@/components/chat/TopBar'
 import { ToastContainer, useToast } from '@/components/ui/toast'
 import { getMessageText } from '@/lib/chat'
 import { useChatStore } from '@/lib/store'
+import { matchesShortcut, useShortcutsStore } from '@/lib/shortcuts-store'
 import { hasConfiguredProvider, useAPIKeyStore } from '@/lib/api-key-store'
 import { cn } from '@/lib/utils'
 import { createContext, useContext, useEffect } from 'react'
@@ -23,7 +24,8 @@ export function useAppToast() {
 }
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
-  const { sidebarCollapsed, showSettings, setShowSettings, setShowSearchPalette, setShowSessionPalette, showSearchPalette, showSessionPalette, hydrated: chatHydrated, syncWithBackend } = useChatStore()
+  const { sidebarCollapsed, setSidebarCollapsed, showSettings, setShowSettings, setShowSearchPalette, setShowSessionPalette, showSearchPalette, showSessionPalette, hydrated: chatHydrated, syncWithBackend } = useChatStore()
+  const bindings = useShortcutsStore((s) => s.bindings)
   const isConfigured = useAPIKeyStore(hasConfiguredProvider)
   const keysHydrated = useAPIKeyStore((s) => s.hydrated)
   const effectiveSidebarCollapsed = !keysHydrated || !isConfigured || sidebarCollapsed
@@ -37,10 +39,13 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const isMod = e.metaKey || e.ctrlKey
+      // Skip global shortcuts while the user is recording a new key binding in Settings
+      if (document.querySelector('[data-recording-shortcut="true"]')) {
+        return
+      }
 
-      // ⌘K — toggle search
-      if (isMod && e.key.toLowerCase() === 'k') {
+      // Search
+      if (matchesShortcut(e, bindings.search)) {
         e.preventDefault()
         setShowSessionPalette(false)
         setShowSettings(false)
@@ -48,8 +53,8 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
         return
       }
 
-      // ⌘/ — toggle session palette
-      if (isMod && e.key === '/') {
+      // Sessions
+      if (matchesShortcut(e, bindings.sessions)) {
         e.preventDefault()
         setShowSearchPalette(false)
         setShowSettings(false)
@@ -57,8 +62,17 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
         return
       }
 
-      // ⌘, — toggle settings
-      if (isMod && e.key === ',') {
+      // Toggle sidebar
+      if (matchesShortcut(e, bindings.toggleSidebar)) {
+        if (isConfigured) {
+          e.preventDefault()
+          setSidebarCollapsed(!useChatStore.getState().sidebarCollapsed)
+          return
+        }
+      }
+
+      // Settings
+      if (matchesShortcut(e, bindings.settings)) {
         e.preventDefault()
         setShowSearchPalette(false)
         setShowSessionPalette(false)
@@ -66,8 +80,8 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
         return
       }
 
-      // ⌘N — new chat tab in active session
-      if (isMod && !e.shiftKey && e.key.toLowerCase() === 'n') {
+      // New chat tab in active session
+      if (matchesShortcut(e, bindings.newTab)) {
         const state = useChatStore.getState()
         if (isConfigured && state.activeSessionId) {
           e.preventDefault()
@@ -76,8 +90,8 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // ⌘⇧C — copy last assistant reply
-      if (isMod && e.shiftKey && e.key.toLowerCase() === 'c') {
+      // Copy last assistant reply
+      if (matchesShortcut(e, bindings.copyLastReply)) {
         const state = useChatStore.getState()
         const session = state.sessions.find((s) => s.id === state.activeSessionId)
         const tab = session?.tabs.find((t) => t.id === session.activeTabId)
@@ -119,7 +133,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isConfigured, toast, showSettings, showSearchPalette, showSessionPalette, setShowSettings, setShowSearchPalette, setShowSessionPalette])
+  }, [bindings, isConfigured, toast, showSettings, showSearchPalette, showSessionPalette, setSidebarCollapsed, setShowSettings, setShowSearchPalette, setShowSessionPalette])
 
   return (
     <ToastContext.Provider value={toast}>

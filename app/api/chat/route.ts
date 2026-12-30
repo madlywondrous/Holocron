@@ -110,6 +110,10 @@ export async function POST(req: Request) {
           temperature: typeof body?.temperature === 'number' ? body.temperature : undefined,
           maxTokens: typeof body?.maxTokens === 'number' ? body.maxTokens : undefined,
           thinkingEnabled: typeof body?.thinkingEnabled === 'boolean' ? body.thinkingEnabled : undefined,
+          responseMode:
+            body?.responseMode === 'brief' || body?.responseMode === 'guided' || body?.responseMode === 'deep'
+              ? body.responseMode
+              : undefined,
         }),
         signal: req.signal,
       })

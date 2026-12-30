@@ -437,6 +437,7 @@ async def async_stream_chat_completion(
     base_url: Optional[str] = None,
     memories_used: int = 0,
     rag_chunks_used: int = 0,
+    rag_sources: Optional[List[Dict[str, Any]]] = None,
     was_compacted: bool = False,
     temperature: Optional[float] = None,
     max_tokens: Optional[int] = None,
@@ -573,6 +574,8 @@ async def async_stream_chat_completion(
         usage_payload["memoriesUsed"] = memories_used
     if rag_chunks_used > 0:
         usage_payload["ragChunksUsed"] = rag_chunks_used
+    if rag_sources:
+        usage_payload["ragSources"] = rag_sources
     if was_compacted:
         usage_payload["wasCompacted"] = True
 

@@ -618,6 +618,7 @@ def stream_chat_completion(
     thinking_enabled: Optional[bool] = None,
     memories_used: int = 0,
     rag_chunks_used: int = 0,
+    rag_sources: Optional[List[Dict[str, Any]]] = None,
     was_compacted: bool = False,
 ) -> Generator[str, None, None]:
     """
@@ -751,6 +752,8 @@ def stream_chat_completion(
             usage_payload["memoriesUsed"] = memories_used
         if rag_chunks_used > 0:
             usage_payload["ragChunksUsed"] = rag_chunks_used
+        if rag_sources:
+            usage_payload["ragSources"] = rag_sources
         if was_compacted:
             usage_payload["wasCompacted"] = True
 

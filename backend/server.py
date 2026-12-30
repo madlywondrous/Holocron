@@ -242,6 +242,29 @@ def prepare_chat_request(body: Dict[str, Any]) -> Dict[str, Any]:
         "Use concise markdown and short paragraphs when helpful."
     )
 
+    response_mode = str(body.get("responseMode") or "").strip().lower()
+    if response_mode == "brief":
+        system_prompt += (
+            "\n\n### Response Mode: Brief (STRICT)\n"
+            "Give ONLY the direct, high-signal answer in 2–4 short sentences (or up to 3 brief bullets). "
+            "No section headings, no long analogies, no preamble, no recap, and no follow-up questions."
+        )
+    elif response_mode == "guided":
+        system_prompt += (
+            "\n\n### Response Mode: Guided (STRICT — ONE STEP AT A TIME)\n"
+            "You are walking the user through this topic one bite-sized step at a time. "
+            "In 1 short sentence, name the total number of steps if helpful (e.g., 'Let's take this in 3 quick steps.'). "
+            "Then explain **ONLY the single current step** in 2–4 clear sentences. "
+            "STOP IMMEDIATELY after this step. Do NOT preview, list, or explain later steps. "
+            "End with one short line inviting the user to continue or ask about this step."
+        )
+    elif response_mode == "deep":
+        system_prompt += (
+            "\n\n### Response Mode: Deep\n"
+            "Give a thorough, structured, comprehensive breakdown with clear headings, analogies, "
+            "concrete examples, trade-offs, and key edge cases."
+        )
+
     if matched_memories:
         mem_bullet_list = "\n".join(f"- {m}" for m in matched_memories)
         system_prompt += (
@@ -263,6 +286,20 @@ def prepare_chat_request(body: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     resolved_provider = provider or detect_provider_for_model(model, base_url)
+    seen_titles: Dict[str, Dict[str, Any]] = {}
+    for ch in rag_chunks:
+        title = str(ch.get("title") or "Document").strip() or "Document"
+        sim = round(float(ch.get("similarity") or 0.0), 3)
+        chunk_idx = int(ch.get("chunkIndex") or 0) + 1
+        existing = seen_titles.get(title)
+        if existing is None or sim > existing["similarity"]:
+            seen_titles[title] = {
+                "title": title,
+                "chunkIndex": chunk_idx,
+                "similarity": sim,
+            }
+    rag_sources = sorted(seen_titles.values(), key=lambda x: x["similarity"], reverse=True)
+
     return {
         "model": model,
         "provider": resolved_provider,
@@ -275,6 +312,7 @@ def prepare_chat_request(body: Dict[str, Any]) -> Dict[str, Any]:
         "thinking_enabled": thinking_enabled,
         "memories_used": len(matched_memories),
         "rag_chunks_used": len(rag_chunks),
+        "rag_sources": rag_sources,
         "was_compacted": was_compacted,
     }
 

@@ -17,7 +17,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
+import os
+
+DATA_DIR = Path(os.environ.get("HOLOCRON_DATA_DIR") or (Path(__file__).resolve().parent / "data"))
 DB_PATH = DATA_DIR / "holocron.db"
 
 _CHAT_DB_LOCK = threading.Lock()

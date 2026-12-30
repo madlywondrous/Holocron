@@ -1,0 +1,6 @@
+out/
+src-tauri/
+.next/
+.next-desktop/
+node_modules/
+Example/

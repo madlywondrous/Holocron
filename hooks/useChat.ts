@@ -25,6 +25,8 @@ import {
   useMemoryStore,
 } from '@/lib/memory-store'
 import { useChatStore, type ChatTabSettings } from '@/lib/store'
+import { apiUrl, IS_DESKTOP_EXPORT } from '@/lib/api-url'
+import { createDesktopChatTransport } from '@/lib/desktop-chat-transport'
 
 // Track which endpoints have already been auto-verified during this browser session
 const autoVerifiedEndpointsSession = new Set<string>()
@@ -121,11 +123,16 @@ export function useChat(sessionId: string, tabId: string) {
     [session, tabId],
   )
 
-  const transport = useMemo(
-    () =>
-      new DefaultChatTransport<ChatMessage>({
-        api: '/api/chat',
-        prepareSendMessagesRequest: ({ messages: outgoingMessages, body: extraBody, headers: extraHeaders }) => {
+  const transport = useMemo(() => {
+    const prepareRequest = ({
+      messages: outgoingMessages,
+      body: extraBody,
+      headers: extraHeaders,
+    }: {
+      messages: ChatMessage[]
+      body?: object
+      headers?: HeadersInit
+    }) => {
           const store = useAPIKeyStore.getState()
           const currentSession = useChatStore.getState().sessions.find(
             (candidateSession) => candidateSession.id === sessionId,
@@ -240,8 +247,6 @@ export function useChat(sessionId: string, tabId: string) {
             typeof currentTab?.settings?.temperature === 'number'
               ? currentTab.settings.temperature
               : globalDefaults?.temperature
-          const effectiveResponseMode =
-            currentTab?.settings?.responseMode ?? globalDefaults?.responseMode ?? 'brief'
 
           return {
             headers,
@@ -265,13 +270,19 @@ export function useChat(sessionId: string, tabId: string) {
               temperature: effectiveTemperature,
               maxTokens: currentTab?.settings?.maxTokens,
               thinkingEnabled: currentTab?.settings?.thinkingEnabled,
-              responseMode: effectiveResponseMode,
             },
           }
-        },
-      }),
-    [sessionId, tabId],
-  )
+    }
+
+    if (IS_DESKTOP_EXPORT) {
+      return createDesktopChatTransport(prepareRequest)
+    }
+
+    return new DefaultChatTransport<ChatMessage>({
+      api: '/api/chat',
+      prepareSendMessagesRequest: prepareRequest,
+    })
+  }, [sessionId, tabId])
 
   const {
     messages,
@@ -374,7 +385,7 @@ export function useChat(sessionId: string, tabId: string) {
     const titleApiKey = ep?.apiKey?.trim() || getKeyForProvider(titleProvider, keyStore)
     const titleBaseUrl = ep?.baseUrl?.trim() || preset?.baseUrl || ''
 
-    fetch('/api/title', {
+    fetch(apiUrl('/api/title'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -489,7 +500,7 @@ export function useChat(sessionId: string, tabId: string) {
       if (!needsProbe) continue
       autoVerifiedEndpointsSession.add(ep.id)
 
-      fetch('/api/models/verify', {
+      fetch(apiUrl('/api/models/verify'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

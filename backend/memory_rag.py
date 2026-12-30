@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from backend.models_catalog import estimate_text_tokens, get_model_specs
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
+DATA_DIR = Path(os.environ.get("HOLOCRON_DATA_DIR") or (Path(__file__).resolve().parent / "data"))
 DB_PATH = DATA_DIR / "holocron.db"
 
 _DB_LOCK = threading.Lock()

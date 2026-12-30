@@ -18,6 +18,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from backend.audio_transcribe import transcribe_audio
 from backend.chat_db import CHAT_STORE
 from backend.llm_engine import (
     generate_conversation_title,
@@ -42,7 +43,7 @@ try:
         o.strip()
         for o in os.environ.get(
             "HOLOCRON_ALLOWED_ORIGINS",
-            "http://localhost:3000,http://127.0.0.1:3000",
+            "http://localhost:3000,http://127.0.0.1:3000,tauri://localhost,http://tauri.localhost,https://tauri.localhost",
         ).split(",")
         if o.strip()
     ]
@@ -108,6 +109,21 @@ try:
             assistant_message=str(body.get("assistantMessage") or ""),
         )
         return {"ok": True, "title": title}
+
+    @app.post("/v1/audio/transcribe")
+    async def audio_transcribe(request: Request):
+        body = await request.json()
+        result = await asyncio.to_thread(
+            transcribe_audio,
+            provider=str(body.get("provider") or ""),
+            api_key=str(body.get("apiKey") or ""),
+            audio_base64=str(body.get("audioBase64") or ""),
+            media_type=str(body.get("mediaType") or "audio/webm"),
+            filename=str(body.get("filename") or "recording.webm"),
+            base_url=str(body.get("baseUrl") or "") or None,
+        )
+        status = 200 if result.get("ok") else 400
+        return JSONResponse(result, status_code=status)
 
     @app.post("/v1/chat/stream")
     async def chat_stream(request: Request):

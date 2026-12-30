@@ -5,6 +5,7 @@ import { FileText, Layers, MessageSquare, Search } from 'lucide-react'
 import { getMessageText } from '@/lib/chat'
 import { Input } from '@/components/ui/input'
 import { useChatStore } from '@/lib/store'
+import { apiUrl } from '@/lib/api-url'
 import { cn } from '@/lib/utils'
 
 interface SearchResult {
@@ -70,7 +71,7 @@ export function SearchSpotlight() {
     }
 
     let cancelled = false
-    fetch('/api/chats/search', {
+    fetch(apiUrl('/api/chats/search'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: trimmed, limit: 20 }),

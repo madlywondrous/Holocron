@@ -136,7 +136,7 @@ export function ChatTimeline({ sessionId, tabId }: ChatTimelineProps) {
     setTimeout(() => el.classList.remove('highlight-message'), 1500)
   }
 
-  if (prompts.length === 0) {
+  if (prompts.length < 2) {
     return null
   }
 
@@ -214,12 +214,12 @@ export function ChatTimeline({ sessionId, tabId }: ChatTimelineProps) {
               tabIndex={-1}
               onClick={() => scrollToMessage(prompt.id)}
               className={cn(
-                'w-1.5 rounded-full transition-all duration-150',
+                'w-1 rounded-full transition-all duration-150',
                 isActive
-                  ? 'h-4 bg-foreground/90'
+                  ? 'h-3.5 bg-foreground/45 hover:bg-foreground/85'
                   : isLatest
-                    ? 'h-1.5 bg-foreground/45 hover:bg-foreground/80'
-                    : 'h-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/70',
+                    ? 'h-1.5 bg-foreground/25 hover:bg-foreground/70'
+                    : 'h-1.5 bg-muted-foreground/25 hover:bg-muted-foreground/65',
               )}
             />
           )

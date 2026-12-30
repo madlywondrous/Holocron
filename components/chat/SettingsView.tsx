@@ -19,6 +19,7 @@ import {
   Moon,
   Palette,
   Pencil,
+  Search,
   Server,
   Sun,
   Upload,
@@ -44,6 +45,7 @@ import { useThemePreset } from '@/components/providers'
 import { THEME_PRESETS } from '@/lib/theme-presets'
 import { cn } from '@/lib/utils'
 import { useChatStore } from '@/lib/store'
+import { apiUrl } from '@/lib/api-url'
 import {
   DEFAULT_SHORTCUTS,
   eventToShortcutBinding,
@@ -196,7 +198,9 @@ export function SettingsView() {
     [rawRagDocuments],
   )
 
-  const [activeSection, setActiveSection] = useState<SettingsSection>('keys')
+  const [activeSection, setActiveSection] = useState<SettingsSection>('appearance')
+  const [settingsSearch, setSettingsSearch] = useState('')
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const { theme, resolvedTheme, setTheme } = useTheme()
   const { preset: themePreset, setPreset: setThemePreset } = useThemePreset()
 
@@ -250,20 +254,91 @@ export function SettingsView() {
   )
 
   useEffect(() => {
-    if (!showSettings) return
+    if (!showSettings) {
+      setSettingsSearch('')
+      return
+    }
     if (settingsSection) {
       setActiveSection(settingsSection)
     }
     syncWithBackend().catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSettings])
+
+  // Keyboard navigation inside Settings: ⌘F focuses search, ↑/↓ cycle visible tabs, Esc clears search or closes
+  useEffect(() => {
+    if (!showSettings) return
+
+    const SECTION_ORDER: Array<{ id: SettingsSection; label: string; group: string; keywords: string }> = [
+      { id: 'appearance', label: 'Appearance', group: 'General', keywords: 'theme dark light system mode color palette appearance ui' },
+      { id: 'shortcuts', label: 'Shortcuts', group: 'General', keywords: 'keyboard shortcuts hotkeys keybindings rebind cmd' },
+      { id: 'keys', label: 'API Keys', group: 'Models & AI', keywords: 'api keys cloud providers openai anthropic gemini groq openrouter mistral models' },
+      { id: 'local', label: 'Local Models', group: 'Models & AI', keywords: 'local models ollama lm studio vllm llama server endpoint offline' },
+      { id: 'memory', label: 'Memory & Context', group: 'Models & AI', keywords: 'memory knowledge base rag documents context compaction threshold' },
+      { id: 'data', label: 'Data', group: 'System', keywords: 'data backup export import json sqlite history defaults temperature system prompt' },
+      { id: 'about', label: 'About', group: 'System', keywords: 'about version holocron info' },
+    ]
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (recordingShortcutId) return
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+        return
+      }
+
       if (e.key === 'Escape' && !confirmClearMemories && !confirmClearRag) {
+        if (settingsSearch.trim()) {
+          e.preventDefault()
+          setSettingsSearch('')
+          return
+        }
         setShowSettings(false)
+        return
+      }
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const active = document.activeElement
+        const inSearch = active === searchInputRef.current
+        const inEditable =
+          active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement ||
+          active instanceof HTMLSelectElement ||
+          (active instanceof HTMLElement && active.isContentEditable)
+        if (inEditable && !inSearch) return
+
+        const q = settingsSearch.trim().toLowerCase()
+        const visible = q
+          ? SECTION_ORDER.filter(
+              (item) =>
+                item.label.toLowerCase().includes(q) ||
+                item.group.toLowerCase().includes(q) ||
+                item.keywords.includes(q),
+            )
+          : SECTION_ORDER
+        if (visible.length === 0) return
+
+        e.preventDefault()
+        const idx = visible.findIndex((item) => item.id === activeSection)
+        const delta = e.key === 'ArrowDown' ? 1 : -1
+        const nextIdx = idx === -1 ? 0 : (idx + delta + visible.length) % visible.length
+        setActiveSection(visible[nextIdx].id)
       }
     }
+
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showSettings, confirmClearMemories, confirmClearRag])
+  }, [
+    showSettings,
+    settingsSearch,
+    activeSection,
+    confirmClearMemories,
+    confirmClearRag,
+    recordingShortcutId,
+    setShowSettings,
+  ])
 
   const handleSelectPreset = (presetId: string) => {
     setSelectedPresetId(presetId)
@@ -320,7 +395,7 @@ export function SettingsView() {
     baseUrl?: string
   }> => {
     const preset = getCloudPresetById(params.presetId) ?? detectPresetFromUrl(params.baseUrl)
-    const res = await fetch('/api/models/verify', {
+    const res = await fetch(apiUrl('/api/models/verify'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -350,7 +425,7 @@ export function SettingsView() {
     setProbeSummary((prev) => ({ ...prev, [ep.id]: `Testing ${candidates.length} models...` }))
     try {
       const preset = getCloudPresetById(ep.presetId) ?? detectPresetFromUrl(ep.baseUrl)
-      const res = await fetch('/api/models/probe', {
+      const res = await fetch(apiUrl('/api/models/probe'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -642,15 +717,99 @@ export function SettingsView() {
 
   if (!showSettings) return null
 
-  const navItems: Array<{ id: SettingsSection; label: string; Icon: typeof Key; count: number }> = [
-    { id: 'keys', label: 'API Keys', Icon: Key, count: cloudEndpoints.length },
-    { id: 'local', label: 'Local Models', Icon: Server, count: localEndpoints.length },
-    { id: 'memory', label: 'Memory & Context', Icon: Brain, count: memories.length + ragDocuments.length },
-    { id: 'appearance', label: 'Appearance', Icon: Palette, count: 0 },
-    { id: 'shortcuts', label: 'Shortcuts', Icon: Keyboard, count: 0 },
-    { id: 'data', label: 'Data', Icon: Database, count: 0 },
-    { id: 'about', label: 'About', Icon: Info, count: 0 },
+  const navGroups: Array<{
+    heading: string
+    items: Array<{
+      id: SettingsSection
+      label: string
+      Icon: typeof Key
+      count: number
+      keywords: string
+    }>
+  }> = [
+    {
+      heading: 'General',
+      items: [
+        {
+          id: 'appearance',
+          label: 'Appearance',
+          Icon: Palette,
+          count: 0,
+          keywords: 'theme dark light system mode color palette appearance ui',
+        },
+        {
+          id: 'shortcuts',
+          label: 'Shortcuts',
+          Icon: Keyboard,
+          count: 0,
+          keywords: 'keyboard shortcuts hotkeys keybindings rebind cmd',
+        },
+      ],
+    },
+    {
+      heading: 'Models & AI',
+      items: [
+        {
+          id: 'keys',
+          label: 'API Keys',
+          Icon: Key,
+          count: cloudEndpoints.length,
+          keywords: 'api keys cloud providers openai anthropic gemini groq openrouter mistral models',
+        },
+        {
+          id: 'local',
+          label: 'Local Models',
+          Icon: Server,
+          count: localEndpoints.length,
+          keywords: 'local models ollama lm studio vllm llama server endpoint offline',
+        },
+        {
+          id: 'memory',
+          label: 'Memory & Context',
+          Icon: Brain,
+          count: memories.length + ragDocuments.length,
+          keywords: 'memory knowledge base rag documents context compaction threshold',
+        },
+      ],
+    },
+    {
+      heading: 'System',
+      items: [
+        {
+          id: 'data',
+          label: 'Data',
+          Icon: Database,
+          count: 0,
+          keywords: 'data backup export import json sqlite history defaults temperature system prompt',
+        },
+        {
+          id: 'about',
+          label: 'About',
+          Icon: Info,
+          count: 0,
+          keywords: 'about version holocron info',
+        },
+      ],
+    },
   ]
+
+  const normalizedSettingsSearch = settingsSearch.trim().toLowerCase()
+  const filteredNavGroups = navGroups
+    .map((group) => ({
+      ...group,
+      items: normalizedSettingsSearch
+        ? group.items.filter(
+            (item) =>
+              item.label.toLowerCase().includes(normalizedSettingsSearch) ||
+              group.heading.toLowerCase().includes(normalizedSettingsSearch) ||
+              item.keywords.includes(normalizedSettingsSearch),
+          )
+        : group.items,
+    }))
+    .filter((group) => group.items.length > 0)
+
+  const allNavItems = navGroups.flatMap((g) => g.items)
+  const activeNavItem = allNavItems.find((item) => item.id === activeSection) ?? allNavItems[0]
 
   return (
     <div
@@ -661,49 +820,105 @@ export function SettingsView() {
       aria-label="Settings"
     >
       <div
-        className="flex w-full max-w-4xl h-[620px] max-h-[85vh] flex-col overflow-hidden rounded-2xl border border-border/70 bg-background shadow-2xl animate-in zoom-in-95 duration-150"
+        className="flex w-full max-w-4xl h-[620px] max-h-[85vh] flex-col md:flex-row overflow-hidden rounded-2xl border border-border/70 bg-background shadow-2xl animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="flex h-12 items-center justify-between border-b border-border/65 bg-card/80 px-5 shrink-0">
-          <h1 className="text-sm font-semibold tracking-wide text-foreground">Settings</h1>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setShowSettings(false)}
-            className="h-7 w-7 text-muted-foreground hover:text-foreground"
-            aria-label="Close settings"
-            title="Close (Esc)"
-          >
-            <X className="h-4 w-4" strokeWidth={1.7} />
-          </Button>
-        </header>
+        {/* Full-height Left Sidebar (matches main app chrome) */}
+        <aside className="flex flex-col border-b md:border-b-0 md:border-r border-border/65 bg-card md:w-[224px] shrink-0">
+          {/* Search bar strip aligned pixel-for-pixel with right pane header */}
+          <div className="holocron-settings-header flex items-center border-b border-border/55 px-2.5 shrink-0">
+            <div className="relative flex w-full items-center">
+              <Search
+                className="pointer-events-none absolute left-1 h-3.5 w-3.5 text-muted-foreground/70"
+                strokeWidth={1.75}
+              />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={settingsSearch}
+                onChange={(e) => setSettingsSearch(e.target.value)}
+                placeholder="Search settings…"
+                aria-label="Search settings"
+                className="h-6 w-full rounded-md bg-transparent pl-6 pr-6 text-xs text-foreground placeholder:text-muted-foreground/65 outline-none transition-colors focus:bg-background/55"
+              />
+              {settingsSearch && (
+                <button
+                  type="button"
+                  onClick={() => setSettingsSearch('')}
+                  className="absolute right-0.5 flex h-4 w-4 items-center justify-center rounded text-muted-foreground/70 transition-colors hover:text-foreground"
+                  aria-label="Clear search"
+                >
+                  <X className="h-3 w-3" strokeWidth={1.8} />
+                </button>
+              )}
+            </div>
+          </div>
 
-        <div className="flex flex-1 min-h-0 flex-col md:flex-row">
-          {/* Left Navigation */}
-          <nav className="flex md:flex-col gap-1 border-b md:border-b-0 md:border-r border-border/60 bg-card/55 p-2.5 md:w-48 shrink-0 overflow-x-auto md:overflow-visible">
-            {navItems.map(({ id, label, Icon, count }) => (
-              <button
-                key={id}
-                onClick={() => setActiveSection(id)}
-                className={cn(
-                  'flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap',
-                  activeSection === id
-                    ? 'bg-secondary text-foreground'
-                    : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <Icon className="h-3.5 w-3.5" strokeWidth={1.7} />
-                  {label}
-                </span>
-                {count > 0 && (
-                  <span className="text-[10px] font-mono text-muted-foreground">
-                    {count}
-                  </span>
-                )}
-              </button>
-            ))}
+          {/* Grouped Navigation */}
+          <nav
+            className="flex md:flex-col gap-3 md:gap-3.5 overflow-x-auto md:overflow-y-auto px-2 pt-2.5 pb-2.5 scrollbar-thin"
+            aria-label="Settings sections"
+          >
+            {filteredNavGroups.length === 0 ? (
+              <div className="px-2 py-3 text-center text-[11px] text-muted-foreground/75">
+                No matching settings
+              </div>
+            ) : (
+              filteredNavGroups.map((group) => (
+                <div key={group.heading} className="flex md:flex-col gap-0.5 shrink-0">
+                  <div className="hidden md:block px-2 pb-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/60 select-none">
+                    {group.heading}
+                  </div>
+                  {group.items.map(({ id, label, Icon, count }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setActiveSection(id)}
+                      className={cn(
+                        'flex h-8 items-center justify-between gap-2 rounded-lg px-2 text-xs font-medium transition-colors whitespace-nowrap',
+                        activeSection === id
+                          ? 'bg-secondary text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                      )}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+                        <span className="truncate">{label}</span>
+                      </span>
+                      {count > 0 && (
+                        <span className="text-[10px] font-mono tabular-nums text-muted-foreground/80">
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              ))
+            )}
           </nav>
+        </aside>
+
+        {/* Right Pane: Pane-scoped Top Bar + Content */}
+        <div className="flex flex-1 min-w-0 min-h-0 flex-col bg-background">
+          <header className="holocron-settings-header flex items-center justify-between border-b border-border/55 bg-background/90 pl-4 pr-1.5 shrink-0">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs">
+              <span className="text-muted-foreground/75">Settings</span>
+              <span className="text-muted-foreground/45 select-none">/</span>
+              <span className="truncate font-medium text-foreground">
+                {activeNavItem?.label ?? 'General'}
+              </span>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setShowSettings(false)}
+              className="h-6 w-6 rounded-md text-muted-foreground hover:text-foreground"
+              aria-label="Close settings"
+              title="Close (Esc)"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </Button>
+          </header>
 
           {/* Content Area */}
           <div className="flex-1 min-w-0 overflow-y-auto scrollbar-thin p-5 space-y-5">
@@ -1583,7 +1798,7 @@ export function SettingsView() {
                         try {
                           const text = await file.text()
                           const imported = parseImportedSessionsJson(text)
-                          const res = await fetch('/api/chats', {
+                          const res = await fetch(apiUrl('/api/chats'), {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ sessions: imported, mode: 'merge' }),
@@ -1742,18 +1957,6 @@ export function SettingsView() {
             })()}
 
             {activeSection === 'about' && (() => {
-              const isTauri =
-                typeof window !== 'undefined' &&
-                Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
-              const runtimeLabel = isTauri ? 'Tauri Desktop' : 'Web'
-              const backendLabel =
-                backendOnline === true
-                  ? 'Connected'
-                  : backendOnline === false
-                    ? 'Offline'
-                    : backendSynced
-                      ? 'Synced'
-                      : 'Checking...'
               const totalTabs = sessions.reduce((sum, s) => sum + (s.tabs?.length ?? 0), 0)
               const totalMessages = sessions.reduce(
                 (sum, s) => sum + s.tabs.reduce((tSum, t) => tSum + (t.messages?.length ?? 0), 0),
@@ -1762,23 +1965,11 @@ export function SettingsView() {
 
               const metaRows = [
                 { label: 'Version', value: '0.1.0' },
-                { label: 'Runtime', value: runtimeLabel },
-                { label: 'Backend', value: backendLabel },
-                { label: 'Storage', value: 'SQLite + IndexedDB' },
-                { label: 'Stack', value: 'Next.js 15 · FastAPI' },
-                { label: 'Local data', value: `${sessions.length} sessions · ${totalTabs} tabs · ${totalMessages} msgs` },
               ]
-
-              const shortcuts = SHORTCUT_DEFINITIONS.map((def) => ({
-                label: def.label,
-                keys: formatShortcut(shortcutBindings[def.id] ?? def.defaultBinding),
-              }))
 
               const handleCopySystemInfo = async () => {
                 const lines = [
                   'Holocron v0.1.0',
-                  `Runtime: ${runtimeLabel}`,
-                  `Backend: ${backendLabel}`,
                   `Theme: ${themePreset} (${resolvedTheme || theme || 'system'})`,
                   `Sessions: ${sessions.length} | Tabs: ${totalTabs} | Messages: ${totalMessages}`,
                   `Memories: ${memories.length} | Knowledge docs: ${ragDocuments.length}`,
@@ -1844,25 +2035,6 @@ export function SettingsView() {
                         <span className="font-mono text-[11px] text-foreground">{row.value}</span>
                       </div>
                     ))}
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                      Keyboard Shortcuts
-                    </h4>
-                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                      {shortcuts.map((sc) => (
-                        <div
-                          key={sc.label}
-                          className="flex items-center justify-between rounded-lg border border-border/40 bg-card/30 px-3 py-2 text-xs"
-                        >
-                          <span className="text-muted-foreground">{sc.label}</span>
-                          <kbd className="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/90">
-                            {sc.keys}
-                          </kbd>
-                        </div>
-                      ))}
-                    </div>
                   </div>
                 </div>
               )

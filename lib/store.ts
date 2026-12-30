@@ -10,15 +10,13 @@ import {
 } from '@/lib/models'
 import { useAPIKeyStore } from '@/lib/api-key-store'
 import { idbStorage } from '@/lib/idb-storage'
-
-export type ResponseMode = 'brief' | 'guided' | 'deep'
+import { apiUrl } from '@/lib/api-url'
 
 export interface ChatTabSettings {
   systemPrompt?: string
   temperature?: number
   maxTokens?: number
   thinkingEnabled?: boolean
-  responseMode?: ResponseMode
 }
 
 export interface ChatTab {
@@ -51,6 +49,8 @@ interface ChatStore {
   showSearchPalette: boolean
   pendingScrollMessageId: string | null
   defaultSettings: ChatTabSettings
+  navHistory: Array<{ sessionId: string; tabId: string }>
+  navIndex: number
   initializeApp: () => void
   setHydrated: (hydrated: boolean) => void
   syncWithBackend: () => Promise<void>
@@ -70,6 +70,8 @@ interface ChatStore {
   setShowSearchPalette: (show: boolean) => void
   setPendingScrollMessageId: (messageId: string | null) => void
   setDefaultSettings: (updates: Partial<ChatTabSettings>) => void
+  goBack: () => void
+  goForward: () => void
 }
 
 function now() {
@@ -237,6 +239,8 @@ export const useChatStore = create<ChatStore>()(
       showSearchPalette: false,
       pendingScrollMessageId: null,
       defaultSettings: {},
+      navHistory: [],
+      navIndex: -1,
 
       initializeApp: () => {
         const state = get()
@@ -271,7 +275,7 @@ export const useChatStore = create<ChatStore>()(
 
       syncWithBackend: async () => {
         try {
-          const res = await fetch('/api/chats', { method: 'GET', cache: 'no-store' })
+          const res = await fetch(apiUrl('/api/chats'), { method: 'GET', cache: 'no-store' })
           if (!res.ok) return
           const data = (await res.json()) as {
             ok?: boolean
@@ -308,7 +312,7 @@ export const useChatStore = create<ChatStore>()(
 
           if (localHasMessages) {
             lastSyncedSerialized = JSON.stringify(localSessions)
-            await fetch('/api/chats', {
+            await fetch(apiUrl('/api/chats'), {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ sessions: localSessions }),
@@ -446,13 +450,39 @@ export const useChatStore = create<ChatStore>()(
       },
 
       setActiveTab: (sessionId, tabId) => {
-        set((state) => ({
-          sessions: state.sessions.map((session) =>
-            session.id === sessionId
-              ? { ...session, activeTabId: tabId, updatedAt: now() }
-              : session,
-          ),
-        }))
+        set((state) => {
+          const prevSession = state.sessions.find((s) => s.id === state.activeSessionId)
+          const prevTabId = prevSession?.activeTabId
+          let history = state.navHistory
+          let index = state.navIndex
+
+          if (prevSession && prevTabId && (prevSession.id !== sessionId || prevTabId !== tabId)) {
+            if (history.length === 0) {
+              history = [{ sessionId: prevSession.id, tabId: prevTabId }]
+              index = 0
+            }
+            const truncated = history.slice(0, index + 1)
+            const last = truncated[truncated.length - 1]
+            if (!last || last.sessionId !== sessionId || last.tabId !== tabId) {
+              truncated.push({ sessionId, tabId })
+            }
+            if (truncated.length > 40) {
+              truncated.splice(0, truncated.length - 40)
+            }
+            history = truncated
+            index = history.length - 1
+          }
+
+          return {
+            navHistory: history,
+            navIndex: index,
+            sessions: state.sessions.map((session) =>
+              session.id === sessionId
+                ? { ...session, activeTabId: tabId, updatedAt: now() }
+                : session,
+            ),
+          }
+        })
       },
 
       updateTab: (sessionId, tabId, updates) => {
@@ -525,6 +555,48 @@ export const useChatStore = create<ChatStore>()(
           },
         }))
       },
+
+      goBack: () => {
+        set((state) => {
+          let idx = state.navIndex - 1
+          while (idx >= 0) {
+            const entry = state.navHistory[idx]
+            const sess = state.sessions.find((s) => s.id === entry.sessionId)
+            if (sess && sess.tabs.some((t) => t.id === entry.tabId)) {
+              return {
+                navIndex: idx,
+                activeSessionId: entry.sessionId,
+                sessions: state.sessions.map((s) =>
+                  s.id === entry.sessionId ? { ...s, activeTabId: entry.tabId } : s,
+                ),
+              }
+            }
+            idx -= 1
+          }
+          return {}
+        })
+      },
+
+      goForward: () => {
+        set((state) => {
+          let idx = state.navIndex + 1
+          while (idx < state.navHistory.length) {
+            const entry = state.navHistory[idx]
+            const sess = state.sessions.find((s) => s.id === entry.sessionId)
+            if (sess && sess.tabs.some((t) => t.id === entry.tabId)) {
+              return {
+                navIndex: idx,
+                activeSessionId: entry.sessionId,
+                sessions: state.sessions.map((s) =>
+                  s.id === entry.sessionId ? { ...s, activeTabId: entry.tabId } : s,
+                ),
+              }
+            }
+            idx += 1
+          }
+          return {}
+        })
+      },
     }),
     {
       name: 'holocron-chat-store',
@@ -556,7 +628,7 @@ if (typeof window !== 'undefined') {
     lastSyncedSerialized = serialized
     if (syncTimer) clearTimeout(syncTimer)
     syncTimer = setTimeout(() => {
-      void fetch('/api/chats', {
+      void fetch(apiUrl('/api/chats'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessions: state.sessions }),

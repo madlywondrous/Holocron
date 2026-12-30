@@ -137,23 +137,26 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <ToastContext.Provider value={toast}>
-      <div className="flex h-dvh flex-col bg-background overflow-hidden">
-        <TopBar />
+      <div
+        data-sidebar-open={!effectiveSidebarCollapsed ? 'true' : 'false'}
+        className="flex h-dvh bg-background overflow-hidden"
+      >
         <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
         <SettingsView />
         <SessionsSpotlight />
         <SearchSpotlight />
 
-        <div className="flex flex-1 overflow-hidden min-h-0">
-          <aside
-            className={cn(
-              'transition-[width] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden flex-shrink-0 min-h-0',
-              effectiveSidebarCollapsed ? 'w-0' : 'w-[260px]'
-            )}
-          >
-            <Sidebar />
-          </aside>
+        <aside
+          className={cn(
+            'transition-[width] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden flex-shrink-0 min-h-0',
+            effectiveSidebarCollapsed ? 'w-0' : 'w-[252px]'
+          )}
+        >
+          <Sidebar />
+        </aside>
 
+        <div className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-background">
+          <TopBar />
           <main className="flex-1 flex flex-col min-w-0 min-h-0 bg-background overflow-hidden relative transition-all duration-300">
             {children}
           </main>

@@ -197,7 +197,7 @@ const markdownComponents: Components = {
   code: ({ className, children }) => {
     if (!className) {
       return (
-        <code className="mx-0.5 rounded-md border bg-muted/80 px-1.5 py-0.5 font-mono text-sm text-foreground">
+        <code className="mx-0.5 rounded-md border border-border/60 bg-muted/75 px-1.5 py-[1px] font-mono text-[0.9em] text-foreground">
           {children}
         </code>
       )

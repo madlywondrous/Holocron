@@ -41,7 +41,7 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var p=localStorage.getItem('holocron-theme-preset');if(p&&p!=='default')document.documentElement.setAttribute('data-theme',p);}catch(e){}})();`,
+            __html: `(function(){try{var p=localStorage.getItem('holocron-theme-preset');if(p==='default')p='cursor';if(p&&p!=='holocron')document.documentElement.setAttribute('data-theme',p);}catch(e){}})();`,
           }}
         />
       </head>

@@ -3,7 +3,8 @@
 import * as React from 'react'
 import { ThemeProvider as NextThemesProvider } from 'next-themes'
 import {
-  isValidThemePreset,
+  DEFAULT_THEME_PRESET,
+  normalizeThemePreset,
   THEME_PRESET_STORAGE_KEY,
   type ThemePresetId,
 } from '@/lib/theme-presets'
@@ -14,7 +15,7 @@ interface ThemePresetContextValue {
 }
 
 const ThemePresetContext = React.createContext<ThemePresetContextValue>({
-  preset: 'default',
+  preset: DEFAULT_THEME_PRESET,
   setPreset: () => {},
 })
 
@@ -24,7 +25,7 @@ export function useThemePreset() {
 
 function applyPresetToDom(preset: ThemePresetId) {
   if (typeof document === 'undefined') return
-  if (preset === 'default') {
+  if (preset === DEFAULT_THEME_PRESET) {
     document.documentElement.removeAttribute('data-theme')
   } else {
     document.documentElement.setAttribute('data-theme', preset)
@@ -32,14 +33,16 @@ function applyPresetToDom(preset: ThemePresetId) {
 }
 
 export function ThemeProvider({ children, ...props }: React.ComponentProps<typeof NextThemesProvider>) {
-  const [preset, setPresetState] = React.useState<ThemePresetId>('default')
+  const [preset, setPresetState] = React.useState<ThemePresetId>(DEFAULT_THEME_PRESET)
 
   React.useEffect(() => {
     try {
       const saved = window.localStorage.getItem(THEME_PRESET_STORAGE_KEY)
-      if (isValidThemePreset(saved)) {
-        setPresetState(saved)
-        applyPresetToDom(saved)
+      const resolved = normalizeThemePreset(saved)
+      setPresetState(resolved)
+      applyPresetToDom(resolved)
+      if (saved === 'default') {
+        window.localStorage.setItem(THEME_PRESET_STORAGE_KEY, resolved)
       }
     } catch {
       // Ignore storage errors

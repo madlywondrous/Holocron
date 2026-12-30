@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from 'react'
 import { ChatContainer } from '@/components/chat/ChatContainer'
 import { HolocronLogo } from '@/components/ui/holocron-logo'
+import { exportTabAsMarkdown } from '@/lib/chat-export'
 import { useChatStore } from '@/lib/store'
 import { useAPIKeyStore } from '@/lib/api-key-store'
 
@@ -14,6 +15,88 @@ export function ChatInterface() {
   const initializeApp = useChatStore((s) => s.initializeApp)
 
   const hydrated = chatHydrated && keysHydrated
+
+  // Reveal hidden Tauri window only after first React paint so there is zero blank flash
+  useEffect(() => {
+    if (!hydrated) return
+    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return
+    const raf = requestAnimationFrame(() => {
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('show_main_window'))
+        .catch(() => {})
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [hydrated])
+
+  // Route native macOS menu bar actions (Holocron · File · View · Help) to app state
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return
+    let unlisten: (() => void) | undefined
+    let cancelled = false
+
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) =>
+        listen<string>('menu-action', (event) => {
+          const store = useChatStore.getState()
+          const currentSession = store.sessions.find((s) => s.id === store.activeSessionId)
+          const currentTab = currentSession?.tabs.find((t) => t.id === currentSession.activeTabId)
+
+          switch (event.payload) {
+            case 'about':
+              store.setShowSettings(true, 'about')
+              break
+            case 'settings':
+              store.setShowSettings(true)
+              break
+            case 'shortcuts':
+              store.setShowSettings(true, 'shortcuts')
+              break
+            case 'new_chat':
+              if (currentSession) {
+                store.createTab(currentSession.id, 'New Tab')
+              }
+              break
+            case 'search_chats':
+              store.setShowSessionPalette(false)
+              store.setShowSearchPalette(true)
+              break
+            case 'sessions':
+              store.setShowSearchPalette(false)
+              store.setShowSessionPalette(true)
+              break
+            case 'export_chat':
+              if (currentSession && currentTab && currentTab.messages.length > 0) {
+                exportTabAsMarkdown(currentSession.name, currentTab)
+              }
+              break
+            case 'toggle_sidebar':
+              store.setSidebarCollapsed(!store.sidebarCollapsed)
+              break
+            case 'go_back':
+              store.goBack()
+              break
+            case 'go_forward':
+              store.goForward()
+              break
+            default:
+              break
+          }
+        }),
+      )
+      .then((fn) => {
+        if (cancelled) {
+          fn()
+        } else {
+          unlisten = fn
+        }
+      })
+      .catch(() => {})
+
+    return () => {
+      cancelled = true
+      unlisten?.()
+    }
+  }, [])
 
   // Safety net: never let a slow/blocked WebView IndexedDB leave the UI stuck loading forever
   useEffect(() => {

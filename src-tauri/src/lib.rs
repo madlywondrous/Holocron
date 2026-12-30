@@ -1,11 +1,15 @@
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::thread;
 use std::time::Duration;
-use tauri::Manager;
+use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::{AppHandle, Emitter, Manager};
 
 struct BackendProcess(Mutex<Option<Child>>);
+struct DictationProcess(Mutex<Option<Child>>);
 
 fn is_backend_running(port: u16) -> bool {
     TcpStream::connect_timeout(
@@ -16,7 +20,13 @@ fn is_backend_running(port: u16) -> bool {
 }
 
 fn find_python() -> String {
-    for candidate in ["/opt/homebrew/bin/python3.12", "python3", "python"] {
+    for candidate in [
+        "/opt/homebrew/bin/python3.12",
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+        "python3",
+        "python",
+    ] {
         if Command::new(candidate)
             .arg("--version")
             .stdout(Stdio::null())
@@ -30,20 +40,60 @@ fn find_python() -> String {
     "python3".to_string()
 }
 
-fn locate_backend_entry() -> Option<PathBuf> {
+fn locate_backend_entry(app: &AppHandle) -> Option<(PathBuf, PathBuf)> {
+    // 1. Bundled .app / .dmg resource directory
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let bundled = resource_dir.join("_up_").join("backend").join("main.py");
+        if bundled.exists() {
+            let workdir = bundled.parent()?.parent()?.to_path_buf();
+            return Some((bundled, workdir));
+        }
+        let bundled_flat = resource_dir.join("backend").join("main.py");
+        if bundled_flat.exists() {
+            let workdir = resource_dir.clone();
+            return Some((bundled_flat, workdir));
+        }
+    }
+
+    // 2. Local development workspace
     let cwd = std::env::current_dir().ok()?;
     let direct = cwd.join("backend").join("main.py");
     if direct.exists() {
-        return Some(direct);
+        return Some((direct, cwd));
     }
     let parent = cwd.parent()?.join("backend").join("main.py");
     if parent.exists() {
-        return Some(parent);
+        let workdir = parent.parent()?.parent()?.to_path_buf();
+        return Some((parent, workdir));
     }
     None
 }
 
-fn spawn_backend_if_needed() -> Option<Child> {
+fn locate_dictation_binary(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let bundled = resource_dir.join("bin").join("holocron-dictation");
+        if bundled.exists() {
+            return Some(bundled);
+        }
+        let flat = resource_dir.join("holocron-dictation");
+        if flat.exists() {
+            return Some(flat);
+        }
+    }
+
+    let cwd = std::env::current_dir().ok()?;
+    let dev_path = cwd.join("src-tauri").join("bin").join("holocron-dictation");
+    if dev_path.exists() {
+        return Some(dev_path);
+    }
+    let direct = cwd.join("bin").join("holocron-dictation");
+    if direct.exists() {
+        return Some(direct);
+    }
+    None
+}
+
+fn spawn_backend_if_needed(app: &AppHandle) -> Option<Child> {
     let port: u16 = std::env::var("HOLOCRON_BACKEND_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -53,47 +103,279 @@ fn spawn_backend_if_needed() -> Option<Child> {
         return None;
     }
 
-    let entry = locate_backend_entry()?;
-    let workdir = entry.parent()?.parent()?.to_path_buf();
+    let (entry, workdir) = locate_backend_entry(app)?;
     let python = find_python();
 
-    Command::new(python)
-        .arg(entry)
-        .current_dir(workdir)
+    let mut cmd = Command::new(python);
+    cmd.arg(&entry)
+        .current_dir(&workdir)
         .env("HOLOCRON_BACKEND_PORT", port.to_string())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()
+        .stderr(Stdio::null());
+
+    // Store SQLite data in ~/Library/Application Support/dev.holocron.desktop when bundled
+    // (one-time migration from legacy dev.holocron.app directory if present)
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        let _ = std::fs::create_dir_all(&data_dir);
+        if let Some(parent) = data_dir.parent() {
+            let legacy_dir = parent.join("dev.holocron.app");
+            let new_has_db = std::fs::read_dir(&data_dir)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("db"))
+                })
+                .unwrap_or(false);
+            if !new_has_db && legacy_dir.is_dir() && legacy_dir != data_dir {
+                if let Ok(entries) = std::fs::read_dir(&legacy_dir) {
+                    for entry in entries.flatten() {
+                        let src = entry.path();
+                        if src.is_file() {
+                            let dst = data_dir.join(entry.file_name());
+                            if !dst.exists() {
+                                let _ = std::fs::copy(&src, &dst);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cmd.env("HOLOCRON_DATA_DIR", data_dir);
+    }
+
+    cmd.spawn().ok()
 }
 
-fn stop_backend(state: &BackendProcess) {
-    if let Ok(mut guard) = state.0.lock() {
+fn stop_child(state: &Mutex<Option<Child>>) {
+    if let Ok(mut guard) = state.lock() {
         if let Some(mut child) = guard.take() {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(b"stop\n");
+                let _ = stdin.flush();
+            }
             let _ = child.kill();
             let _ = child.wait();
         }
     }
 }
 
+#[tauri::command]
+fn start_dictation(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<DictationProcess>();
+    // Stop any previous session cleanly
+    stop_child(&state.0);
+
+    let bin = locate_dictation_binary(&app)
+        .ok_or_else(|| "Native macOS dictation binary not found.".to_string())?;
+
+    let mut child = Command::new(bin)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to start macOS dictation: {e}"))?;
+
+    let stdout = child.stdout.take();
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = Some(child);
+    }
+
+    if let Some(out) = stdout {
+        let app_handle = app.clone();
+        thread::spawn(move || {
+            let reader = BufReader::new(out);
+            for line in reader.lines().map_while(Result::ok) {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                    let _ = app_handle.emit("dictation-event", value);
+                }
+            }
+            let _ = app_handle.emit(
+                "dictation-event",
+                serde_json::json!({ "type": "ended" }),
+            );
+        });
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_dictation(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<DictationProcess>();
+    if let Ok(mut guard) = state.0.lock() {
+        if let Some(child) = guard.as_mut() {
+            if let Some(stdin) = child.stdin.as_mut() {
+                let _ = stdin.write_all(b"stop\n");
+                let _ = stdin.flush();
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn show_main_window(window: tauri::Window) {
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+fn cleanup_all_children(app: &AppHandle) {
+    let backend = app.state::<BackendProcess>();
+    stop_child(&backend.0);
+    let dictation = app.state::<DictationProcess>();
+    stop_child(&dictation.0);
+}
+
+fn build_app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let about = MenuItemBuilder::with_id("about", "About Holocron").build(app)?;
+    let settings = MenuItemBuilder::with_id("settings", "Settings…")
+        .accelerator("CmdOrCtrl+,")
+        .build(app)?;
+
+    let app_menu = SubmenuBuilder::new(app, "Holocron")
+        .item(&about)
+        .separator()
+        .item(&settings)
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+
+    let new_chat = MenuItemBuilder::with_id("new_chat", "New Chat")
+        .accelerator("CmdOrCtrl+N")
+        .build(app)?;
+    let search_chats = MenuItemBuilder::with_id("search_chats", "Search Chats…")
+        .accelerator("CmdOrCtrl+K")
+        .build(app)?;
+    let sessions = MenuItemBuilder::with_id("sessions", "Sessions…")
+        .accelerator("CmdOrCtrl+/")
+        .build(app)?;
+    let export_chat =
+        MenuItemBuilder::with_id("export_chat", "Export Chat as Markdown…").build(app)?;
+
+    let file_menu = SubmenuBuilder::new(app, "File")
+        .item(&new_chat)
+        .separator()
+        .item(&search_chats)
+        .item(&sessions)
+        .separator()
+        .item(&export_chat)
+        .separator()
+        .close_window()
+        .build()?;
+
+    let edit_menu = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+
+    let toggle_sidebar = MenuItemBuilder::with_id("toggle_sidebar", "Toggle Sidebar")
+        .accelerator("CmdOrCtrl+B")
+        .build(app)?;
+    let go_back = MenuItemBuilder::with_id("go_back", "Back")
+        .accelerator("CmdOrCtrl+[")
+        .build(app)?;
+    let go_forward = MenuItemBuilder::with_id("go_forward", "Forward")
+        .accelerator("CmdOrCtrl+]")
+        .build(app)?;
+
+    let view_menu = SubmenuBuilder::new(app, "View")
+        .item(&toggle_sidebar)
+        .separator()
+        .item(&go_back)
+        .item(&go_forward)
+        .separator()
+        .fullscreen()
+        .build()?;
+
+    let window_menu = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .maximize()
+        .separator()
+        .close_window()
+        .build()?;
+
+    let shortcuts = MenuItemBuilder::with_id("shortcuts", "Keyboard Shortcuts").build(app)?;
+    let help_menu = SubmenuBuilder::new(app, "Help")
+        .item(&shortcuts)
+        .build()?;
+
+    MenuBuilder::new(app)
+        .items(&[
+            &app_menu,
+            &file_menu,
+            &edit_menu,
+            &view_menu,
+            &window_menu,
+            &help_menu,
+        ])
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(BackendProcess(Mutex::new(None)))
+        .manage(DictationProcess(Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![
+            start_dictation,
+            stop_dictation,
+            show_main_window
+        ])
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            let _ = app.emit("menu-action", id);
+        })
         .setup(|app| {
-            if let Some(child) = spawn_backend_if_needed() {
+            if let Ok(menu) = build_app_menu(app.handle()) {
+                let _ = app.set_menu(menu);
+            }
+            if let Some(child) = spawn_backend_if_needed(app.handle()) {
                 if let Ok(mut guard) = app.state::<BackendProcess>().0.lock() {
                     *guard = Some(child);
                 }
             }
+            // Safety net: always reveal the window even if frontend takes longer than expected
+            let app_handle = app.handle().clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(600));
+                if let Some(win) = app_handle.get_webview_window("main") {
+                    if !win.is_visible().unwrap_or(false) {
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                }
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                let state = window.state::<BackendProcess>();
-                stop_backend(&state);
+            if let tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed = event {
+                cleanup_all_children(window.app_handle());
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    window.app_handle().exit(0);
+                }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Holocron desktop app");
+        .build(tauri::generate_context!())
+        .expect("error while building Holocron desktop app");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } = event {
+            cleanup_all_children(app_handle);
+        }
+    });
 }

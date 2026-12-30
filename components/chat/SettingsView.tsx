@@ -15,6 +15,7 @@ import {
   EyeOff,
   Info,
   Key,
+  Keyboard,
   Moon,
   Palette,
   Pencil,
@@ -43,8 +44,17 @@ import { useThemePreset } from '@/components/providers'
 import { THEME_PRESETS } from '@/lib/theme-presets'
 import { cn } from '@/lib/utils'
 import { useChatStore } from '@/lib/store'
+import {
+  DEFAULT_SHORTCUTS,
+  eventToShortcutBinding,
+  formatShortcut,
+  SHORTCUT_DEFINITIONS,
+  shortcutSignature,
+  useShortcutsStore,
+  type ShortcutActionId,
+} from '@/lib/shortcuts-store'
 
-type SettingsSection = 'keys' | 'local' | 'memory' | 'appearance' | 'data' | 'about'
+type SettingsSection = 'keys' | 'local' | 'memory' | 'appearance' | 'shortcuts' | 'data' | 'about'
 
 function ToggleRow({
   title,
@@ -124,6 +134,35 @@ export function SettingsView() {
   const importFileRef = useRef<HTMLInputElement>(null)
   const [dataFeedback, setDataFeedback] = useState<string | null>(null)
   const [copiedAboutInfo, setCopiedAboutInfo] = useState(false)
+  const shortcutBindings = useShortcutsStore((s) => s.bindings)
+  const setShortcutBinding = useShortcutsStore((s) => s.setBinding)
+  const resetShortcutBinding = useShortcutsStore((s) => s.resetBinding)
+  const resetAllShortcuts = useShortcutsStore((s) => s.resetAll)
+  const [recordingShortcutId, setRecordingShortcutId] = useState<ShortcutActionId | null>(null)
+  const [shortcutHint, setShortcutHint] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!recordingShortcutId) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        setRecordingShortcutId(null)
+        setShortcutHint(null)
+        return
+      }
+      const next = eventToShortcutBinding(e)
+      if (!next) {
+        setShortcutHint('Include a modifier (⌘ / ⌥ / ⇧), Esc, or an F-key.')
+        return
+      }
+      setShortcutBinding(recordingShortcutId, next)
+      setRecordingShortcutId(null)
+      setShortcutHint(null)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [recordingShortcutId, setShortcutBinding])
 
   const {
     memories: rawMemories,
@@ -608,6 +647,7 @@ export function SettingsView() {
     { id: 'local', label: 'Local Models', Icon: Server, count: localEndpoints.length },
     { id: 'memory', label: 'Memory & Context', Icon: Brain, count: memories.length + ragDocuments.length },
     { id: 'appearance', label: 'Appearance', Icon: Palette, count: 0 },
+    { id: 'shortcuts', label: 'Shortcuts', Icon: Keyboard, count: 0 },
     { id: 'data', label: 'Data', Icon: Database, count: 0 },
     { id: 'about', label: 'About', Icon: Info, count: 0 },
   ]
@@ -1591,6 +1631,116 @@ export function SettingsView() {
               </div>
             )}
 
+            {activeSection === 'shortcuts' && (() => {
+              const sigCounts: Record<string, number> = {}
+              for (const def of SHORTCUT_DEFINITIONS) {
+                const sig = shortcutSignature(shortcutBindings[def.id] ?? def.defaultBinding)
+                sigCounts[sig] = (sigCounts[sig] || 0) + 1
+              }
+              const hasAnyCustom = SHORTCUT_DEFINITIONS.some(
+                (def) =>
+                  shortcutSignature(shortcutBindings[def.id] ?? def.defaultBinding) !==
+                  shortcutSignature(DEFAULT_SHORTCUTS[def.id]),
+              )
+
+              return (
+                <div
+                  className="space-y-4"
+                  data-recording-shortcut={recordingShortcutId ? 'true' : undefined}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-foreground">Keyboard Shortcuts</h2>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Click any binding to record a new key combination. Press Esc to cancel.
+                      </p>
+                    </div>
+                    {hasAnyCustom && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          resetAllShortcuts()
+                          setRecordingShortcutId(null)
+                          setShortcutHint(null)
+                        }}
+                        className="h-7 px-2.5 text-[11px] shrink-0"
+                      >
+                        Reset all
+                      </Button>
+                    )}
+                  </div>
+
+                  {shortcutHint && (
+                    <p className="text-[11px] text-amber-500">{shortcutHint}</p>
+                  )}
+
+                  <div className="divide-y divide-border/45 rounded-xl border border-border/60 bg-card/40">
+                    {SHORTCUT_DEFINITIONS.map((def) => {
+                      const current = shortcutBindings[def.id] ?? def.defaultBinding
+                      const sig = shortcutSignature(current)
+                      const isCustom = sig !== shortcutSignature(DEFAULT_SHORTCUTS[def.id])
+                      const isConflict = (sigCounts[sig] || 0) > 1
+                      const isRecording = recordingShortcutId === def.id
+
+                      return (
+                        <div
+                          key={def.id}
+                          className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-medium text-foreground">
+                                {def.label}
+                              </span>
+                              {isConflict && (
+                                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
+                                  Conflict
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {def.description}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isCustom && !isRecording && (
+                              <button
+                                type="button"
+                                onClick={() => resetShortcutBinding(def.id)}
+                                className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted/60 hover:text-foreground transition-colors"
+                                title="Reset to default"
+                              >
+                                Reset
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShortcutHint(null)
+                                setRecordingShortcutId((prev) => (prev === def.id ? null : def.id))
+                              }}
+                              className={cn(
+                                'min-w-[68px] rounded-md border px-2.5 py-1 font-mono text-[11px] text-center transition-colors',
+                                isRecording
+                                  ? 'border-primary bg-primary/10 text-primary'
+                                  : isConflict
+                                    ? 'border-amber-500/60 bg-background text-foreground'
+                                    : 'border-border/70 bg-background/80 text-foreground hover:border-foreground/40',
+                              )}
+                            >
+                              {isRecording ? 'Press keys...' : formatShortcut(current)}
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })()}
+
             {activeSection === 'about' && (() => {
               const isTauri =
                 typeof window !== 'undefined' &&
@@ -1619,14 +1769,10 @@ export function SettingsView() {
                 { label: 'Local data', value: `${sessions.length} sessions · ${totalTabs} tabs · ${totalMessages} msgs` },
               ]
 
-              const shortcuts = [
-                { label: 'Search chats', keys: '⌘K' },
-                { label: 'Sessions', keys: '⌘/' },
-                { label: 'New tab', keys: '⌘N' },
-                { label: 'Settings', keys: '⌘,' },
-                { label: 'Copy last reply', keys: '⌘⇧C' },
-                { label: 'Stop streaming', keys: 'Esc' },
-              ]
+              const shortcuts = SHORTCUT_DEFINITIONS.map((def) => ({
+                label: def.label,
+                keys: formatShortcut(shortcutBindings[def.id] ?? def.defaultBinding),
+              }))
 
               const handleCopySystemInfo = async () => {
                 const lines = [

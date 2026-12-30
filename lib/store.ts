@@ -11,11 +11,14 @@ import {
 import { useAPIKeyStore } from '@/lib/api-key-store'
 import { idbStorage } from '@/lib/idb-storage'
 
+export type ResponseMode = 'brief' | 'guided' | 'deep'
+
 export interface ChatTabSettings {
   systemPrompt?: string
   temperature?: number
   maxTokens?: number
   thinkingEnabled?: boolean
+  responseMode?: ResponseMode
 }
 
 export interface ChatTab {
@@ -43,10 +46,11 @@ interface ChatStore {
   backendSynced: boolean
   sidebarCollapsed: boolean
   showSettings: boolean
-  settingsSection?: 'keys' | 'local' | 'memory' | 'appearance' | 'data'
+  settingsSection?: 'keys' | 'local' | 'memory' | 'appearance' | 'data' | 'about'
   showSessionPalette: boolean
   showSearchPalette: boolean
   pendingScrollMessageId: string | null
+  defaultSettings: ChatTabSettings
   initializeApp: () => void
   setHydrated: (hydrated: boolean) => void
   syncWithBackend: () => Promise<void>
@@ -61,10 +65,11 @@ interface ChatStore {
   renameTab: (sessionId: string, tabId: string, newName: string) => void
   renameSession: (sessionId: string, newName: string) => void
   setSidebarCollapsed: (collapsed: boolean) => void
-  setShowSettings: (show: boolean, section?: 'keys' | 'local' | 'memory' | 'appearance' | 'data') => void
+  setShowSettings: (show: boolean, section?: 'keys' | 'local' | 'memory' | 'appearance' | 'data' | 'about') => void
   setShowSessionPalette: (show: boolean) => void
   setShowSearchPalette: (show: boolean) => void
   setPendingScrollMessageId: (messageId: string | null) => void
+  setDefaultSettings: (updates: Partial<ChatTabSettings>) => void
 }
 
 function now() {
@@ -119,18 +124,26 @@ function resolvePreferredDefaultModel(): string {
   return DEFAULT_MODEL
 }
 
-function createTabRecord(name = 'New Tab', model?: string): ChatTab {
+function createTabRecord(name = 'New Tab', model?: string, defaultSettings?: ChatTabSettings): ChatTab {
+  const hasDefaults =
+    defaultSettings &&
+    ((defaultSettings.systemPrompt && defaultSettings.systemPrompt.trim().length > 0) ||
+      typeof defaultSettings.temperature === 'number' ||
+      typeof defaultSettings.maxTokens === 'number' ||
+      typeof defaultSettings.thinkingEnabled === 'boolean')
+
   return {
     id: crypto.randomUUID(),
     name,
     model: upgradeDeprecatedModelId(model ?? resolvePreferredDefaultModel()),
     messages: [],
+    ...(hasDefaults ? { settings: { ...defaultSettings } } : {}),
   }
 }
 
-function createSessionRecord(name = 'New Session'): Session {
+function createSessionRecord(name = 'New Session', defaultSettings?: ChatTabSettings): Session {
   const timestamp = now()
-  const tab = createTabRecord()
+  const tab = createTabRecord('New Tab', undefined, defaultSettings)
 
   return {
     id: crypto.randomUUID(),
@@ -223,6 +236,7 @@ export const useChatStore = create<ChatStore>()(
       showSessionPalette: false,
       showSearchPalette: false,
       pendingScrollMessageId: null,
+      defaultSettings: {},
 
       initializeApp: () => {
         const state = get()
@@ -328,7 +342,7 @@ export const useChatStore = create<ChatStore>()(
 
       createSession: (name) => {
         const sessionName = name?.trim() || getNextSessionName(get().sessions)
-        const session = createSessionRecord(sessionName)
+        const session = createSessionRecord(sessionName, get().defaultSettings)
 
         set((state) => ({
           sessions: [...state.sessions, session],
@@ -388,7 +402,7 @@ export const useChatStore = create<ChatStore>()(
               }
             }
 
-            const tab = createTabRecord(name, model)
+            const tab = createTabRecord(name, model, state.defaultSettings)
 
             return {
               ...session,
@@ -502,6 +516,15 @@ export const useChatStore = create<ChatStore>()(
       setPendingScrollMessageId: (messageId) => {
         set({ pendingScrollMessageId: messageId })
       },
+
+      setDefaultSettings: (updates) => {
+        set((state) => ({
+          defaultSettings: {
+            ...state.defaultSettings,
+            ...updates,
+          },
+        }))
+      },
     }),
     {
       name: 'holocron-chat-store',
@@ -509,6 +532,7 @@ export const useChatStore = create<ChatStore>()(
       partialize: (state) => ({
         sessions: state.sessions,
         activeSessionId: state.activeSessionId,
+        defaultSettings: state.defaultSettings,
       }),
       onRehydrateStorage: () => (state) => {
         state?.setHydrated(true)

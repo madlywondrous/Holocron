@@ -45,6 +45,7 @@ interface MemoryStore {
   backendOnline: boolean | null
 
   addMemory: (text: string, category?: MemoryCategory, source?: string) => MemoryItem | null
+  updateMemory: (id: string, text: string, category?: MemoryCategory) => void
   removeMemory: (id: string) => void
   clearMemories: () => void
   tidyMemories: () => Promise<{ removed: number }>
@@ -475,6 +476,30 @@ export const useMemoryStore = create<MemoryStore>()(
         }).catch(() => {})
 
         return item
+      },
+
+      updateMemory: (id, text, category) => {
+        const cleaned = (text || '').trim()
+        if (!cleaned) return
+        let updatedItem: MemoryItem | null = null
+        set((state) => ({
+          memories: (Array.isArray(state.memories) ? state.memories : []).map((m) => {
+            if (m.id !== id) return m
+            updatedItem = {
+              ...m,
+              text: cleaned,
+              category: category ?? m.category,
+            }
+            return updatedItem
+          }),
+        }))
+        if (updatedItem) {
+          fetch('/api/memory', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(updatedItem),
+          }).catch(() => {})
+        }
       },
 
       removeMemory: (id) => {

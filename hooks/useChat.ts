@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useChat as useVercelChat } from '@ai-sdk/react'
 import { DefaultChatTransport } from 'ai'
-import { getMessageText, type ChatAttachment, type ChatMessage } from '@/lib/chat'
+import { getMessageText, type ChatAttachment, type ChatMessage, type MessageBranchVersion } from '@/lib/chat'
 import {
   DEFAULT_MODEL,
   getDefaultModelForProvider,
@@ -106,6 +106,10 @@ export function useChat(sessionId: string, tabId: string) {
   const autoTitlePlaceholderRef = useRef<string | null>(null)
   const autoTitleTriggeredRef = useRef<boolean>(false)
   const latestMessagesRef = useRef<ChatMessage[]>([])
+  const pendingBranchRef = useRef<{
+    userMessageId: string | null
+    previousVersions: MessageBranchVersion[]
+  } | null>(null)
 
   const session = useMemo(
     () => sessions.find((currentSession) => currentSession.id === sessionId),
@@ -228,6 +232,17 @@ export function useChat(sessionId: string, tabId: string) {
               ? getRelevantRagChunks(queryText, memState.ragDocuments, 4)
               : []
 
+          const globalDefaults = useChatStore.getState().defaultSettings
+          const effectiveSystemPrompt =
+            currentTab?.settings?.systemPrompt ??
+            (globalDefaults?.systemPrompt?.trim() ? globalDefaults.systemPrompt.trim() : undefined)
+          const effectiveTemperature =
+            typeof currentTab?.settings?.temperature === 'number'
+              ? currentTab.settings.temperature
+              : globalDefaults?.temperature
+          const effectiveResponseMode =
+            currentTab?.settings?.responseMode ?? globalDefaults?.responseMode ?? 'brief'
+
           return {
             headers,
             body: {
@@ -246,10 +261,11 @@ export function useChat(sessionId: string, tabId: string) {
               ragEnabled: memState.ragEnabled,
               contextCompactionEnabled: memState.contextCompactionEnabled,
               contextThresholdPercent: memState.contextThresholdPercent,
-              systemPrompt: currentTab?.settings?.systemPrompt,
-              temperature: currentTab?.settings?.temperature,
+              systemPrompt: effectiveSystemPrompt,
+              temperature: effectiveTemperature,
               maxTokens: currentTab?.settings?.maxTokens,
               thinkingEnabled: currentTab?.settings?.thinkingEnabled,
+              responseMode: effectiveResponseMode,
             },
           }
         },
@@ -270,6 +286,7 @@ export function useChat(sessionId: string, tabId: string) {
     id: tabId,
     messages: tab?.messages ?? [],
     transport,
+    experimental_throttle: 50,
   })
 
   const prevStatusRef = useRef<string>(status)
@@ -278,6 +295,51 @@ export function useChat(sessionId: string, tabId: string) {
   useEffect(() => {
     const prevStatus = prevStatusRef.current
     prevStatusRef.current = status
+
+    if (
+      (prevStatus === 'streaming' || prevStatus === 'submitted') &&
+      status === 'ready' &&
+      pendingBranchRef.current
+    ) {
+      const pending = pendingBranchRef.current
+      pendingBranchRef.current = null
+      setMessages((currentMessages) => {
+        let targetIdx = -1
+        if (pending.userMessageId) {
+          const userIdx = currentMessages.findIndex((m) => m.id === pending.userMessageId)
+          if (userIdx !== -1 && userIdx + 1 < currentMessages.length && currentMessages[userIdx + 1].role === 'assistant') {
+            targetIdx = userIdx + 1
+          }
+        }
+        if (targetIdx === -1) {
+          for (let i = currentMessages.length - 1; i >= 0; i--) {
+            if (currentMessages[i].role === 'assistant') {
+              targetIdx = i
+              break
+            }
+          }
+        }
+        if (targetIdx === -1) return currentMessages
+        const target = currentMessages[targetIdx]
+        const newVersion: MessageBranchVersion = {
+          parts: target.parts,
+          createdAt: target.metadata?.createdAt,
+          model: target.metadata?.model,
+          usage: target.metadata?.usage,
+        }
+        const mergedVersions = [...pending.previousVersions, newVersion]
+        const updated = [...currentMessages]
+        updated[targetIdx] = {
+          ...target,
+          metadata: {
+            ...target.metadata,
+            versions: mergedVersions,
+            activeVersionIndex: mergedVersions.length - 1,
+          },
+        }
+        return updated
+      })
+    }
 
     if (
       (prevStatus !== 'streaming' && prevStatus !== 'submitted') ||
@@ -337,7 +399,7 @@ export function useChat(sessionId: string, tabId: string) {
         }
       })
       .catch(() => {})
-  }, [status, messages, sessionId, tabId])
+  }, [status, messages, sessionId, tabId, setMessages])
 
   const hasApiKey = Boolean(
     endpoints.some((ep) => ep.enabled && ((ep.apiKey || '').trim().length > 0 || ep.kind === 'local')) ||
@@ -698,9 +760,78 @@ export function useChat(sessionId: string, tabId: string) {
     async (messageId?: string) => {
       if (!requireProviderKey(tab?.model ?? DEFAULT_MODEL, setShowSettings)) return
       clearError?.()
+
+      const targetIdx = messageId
+        ? messages.findIndex((m) => m.id === messageId)
+        : (() => {
+            for (let i = messages.length - 1; i >= 0; i--) {
+              if (messages[i].role === 'assistant') return i
+            }
+            return -1
+          })()
+
+      if (targetIdx !== -1 && messages[targetIdx].role === 'assistant') {
+        const target = messages[targetIdx]
+        const existingVersions = Array.isArray(target.metadata?.versions)
+          ? target.metadata.versions
+          : []
+        const snapshot: MessageBranchVersion = {
+          parts: target.parts,
+          createdAt: target.metadata?.createdAt,
+          model: target.metadata?.model,
+          usage: target.metadata?.usage,
+        }
+        const prevUserId =
+          targetIdx > 0 && messages[targetIdx - 1].role === 'user'
+            ? messages[targetIdx - 1].id
+            : null
+        pendingBranchRef.current = {
+          userMessageId: prevUserId,
+          previousVersions: existingVersions.length > 0 ? existingVersions : [snapshot],
+        }
+      } else {
+        pendingBranchRef.current = null
+      }
+
       await regenerate(messageId ? { messageId } : undefined)
     },
-    [clearError, regenerate, setShowSettings, tab?.model],
+    [clearError, messages, regenerate, setShowSettings, tab?.model],
+  )
+
+  const switchMessageVersion = useCallback(
+    (messageId: string, delta: number) => {
+      setMessages((currentMessages) => {
+        const idx = currentMessages.findIndex((m) => m.id === messageId)
+        if (idx === -1) return currentMessages
+        const msg = currentMessages[idx]
+        const versions = msg.metadata?.versions
+        if (!Array.isArray(versions) || versions.length < 2) return currentMessages
+
+        const currentIdx =
+          typeof msg.metadata?.activeVersionIndex === 'number'
+            ? msg.metadata.activeVersionIndex
+            : versions.length - 1
+        const nextIdx = Math.max(0, Math.min(versions.length - 1, currentIdx + delta))
+        if (nextIdx === currentIdx) return currentMessages
+
+        const chosen = versions[nextIdx]
+        const updated = [...currentMessages]
+        updated[idx] = {
+          ...msg,
+          parts: chosen.parts,
+          metadata: {
+            ...msg.metadata,
+            createdAt: chosen.createdAt ?? msg.metadata?.createdAt,
+            model: chosen.model ?? msg.metadata?.model,
+            usage: chosen.usage,
+            versions,
+            activeVersionIndex: nextIdx,
+          },
+        }
+        return updated
+      })
+    },
+    [setMessages],
   )
 
   const deleteTurn = useCallback(
@@ -770,6 +901,7 @@ export function useChat(sessionId: string, tabId: string) {
     sendMessage,
     editMessage,
     regenerateResponse,
+    switchMessageVersion,
     deleteTurn,
     changeModel,
     updateTabSettings,

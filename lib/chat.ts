@@ -1,6 +1,12 @@
 import type { UIMessage } from 'ai'
 import { DEFAULT_MODEL, isSupportedModel } from '@/lib/models'
 
+export interface RagSourceCitation {
+  title: string
+  chunkIndex?: number
+  similarity?: number
+}
+
 export interface ChatMessageUsage {
   inputTokens: number
   outputTokens: number
@@ -15,6 +21,7 @@ export interface ChatMessageUsage {
   isEstimated?: boolean
   memoriesUsed?: number
   ragChunksUsed?: number
+  ragSources?: RagSourceCitation[]
   wasCompacted?: boolean
 }
 
@@ -26,10 +33,19 @@ export interface ChatAttachment {
   size?: number
 }
 
+export interface MessageBranchVersion {
+  parts: UIMessage['parts']
+  createdAt?: string
+  model?: string
+  usage?: ChatMessageUsage
+}
+
 export interface ChatMessageMetadata {
   createdAt?: string
   model?: string
   usage?: ChatMessageUsage
+  versions?: MessageBranchVersion[]
+  activeVersionIndex?: number
 }
 
 export type ChatMessage = UIMessage<ChatMessageMetadata>
@@ -56,6 +72,15 @@ function normalizeUsage(value: unknown): ChatMessageUsage | undefined {
   const outputTokens = Number(value.outputTokens) || 0
   const totalTokens = Number(value.totalTokens) || inputTokens + outputTokens
 
+  const rawRagSources = Array.isArray(value.ragSources) ? value.ragSources : undefined
+  const ragSources: RagSourceCitation[] | undefined = rawRagSources
+    ?.filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.title === 'string' && item.title.trim().length > 0)
+    .map((item) => ({
+      title: String(item.title).trim(),
+      chunkIndex: typeof item.chunkIndex === 'number' ? item.chunkIndex : undefined,
+      similarity: typeof item.similarity === 'number' ? item.similarity : undefined,
+    }))
+
   return {
     inputTokens,
     outputTokens,
@@ -70,6 +95,7 @@ function normalizeUsage(value: unknown): ChatMessageUsage | undefined {
     isEstimated: typeof value.isEstimated === 'boolean' ? value.isEstimated : undefined,
     memoriesUsed: typeof value.memoriesUsed === 'number' ? value.memoriesUsed : undefined,
     ragChunksUsed: typeof value.ragChunksUsed === 'number' ? value.ragChunksUsed : undefined,
+    ragSources: ragSources && ragSources.length > 0 ? ragSources : undefined,
     wasCompacted: typeof value.wasCompacted === 'boolean' ? value.wasCompacted : undefined,
   }
 }
@@ -90,6 +116,19 @@ export function normalizeStoredMessage(value: unknown): ChatMessage | null {
   const metadataModel = typeof metadata.model === 'string' ? metadata.model : undefined
   const model = metadataModel ?? legacyModel
   const usage = normalizeUsage(metadata.usage)
+  const rawVersions = Array.isArray(metadata.versions) ? metadata.versions : undefined
+  const versions: MessageBranchVersion[] | undefined = rawVersions
+    ?.filter((v): v is Record<string, unknown> => isRecord(v) && Array.isArray(v.parts))
+    .map((v) => ({
+      parts: v.parts as ChatMessage['parts'],
+      createdAt: typeof v.createdAt === 'string' ? v.createdAt : undefined,
+      model: typeof v.model === 'string' ? v.model : undefined,
+      usage: normalizeUsage(v.usage),
+    }))
+  const activeVersionIndex =
+    typeof metadata.activeVersionIndex === 'number' && Number.isFinite(metadata.activeVersionIndex)
+      ? metadata.activeVersionIndex
+      : undefined
 
   const parts = Array.isArray(value.parts)
     ? value.parts
@@ -104,6 +143,7 @@ export function normalizeStoredMessage(value: unknown): ChatMessage | null {
       createdAt,
       model: model ? (isSupportedModel(model) ? model : DEFAULT_MODEL) : undefined,
       usage,
+      ...(versions && versions.length > 0 ? { versions, activeVersionIndex } : {}),
     },
     parts: parts as ChatMessage['parts'],
   }

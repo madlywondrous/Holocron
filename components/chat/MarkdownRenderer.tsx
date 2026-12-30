@@ -179,7 +179,7 @@ const markdownComponents: Components = {
   em: ({ children }) => <em className="italic text-foreground/90">{children}</em>,
   del: ({ children }) => <del className="line-through text-foreground/70">{children}</del>,
   a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer" className="text-primary underline-offset-2 hover:underline">
+    <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-2 hover:underline">
       {children}
     </a>
   ),

@@ -17,6 +17,7 @@ Supports:
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import ipaddress
 import json
 import re
 import ssl
@@ -120,6 +121,43 @@ def _gemini_priority_score(model_id: str) -> tuple:
     return (8, m)
 
 
+def validate_outbound_base_url(raw_url: str) -> Optional[str]:
+    """
+    Validate user-supplied LLM endpoint base URLs against basic SSRF & scheme risks.
+    Returns an error message string if rejected, or None if safe.
+    """
+    url = (raw_url or "").strip()
+    if not url:
+        return None
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        return "Base URL must use http:// or https://."
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return "Base URL must include a valid hostname."
+
+    # Block well-known cloud metadata hostnames
+    if host in ("metadata.google.internal", "metadata.goog", "instance-data"):
+        return "Access to metadata endpoints is blocked."
+
+    is_loopback_or_local = host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local")
+    is_private_ip = False
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+            return "Access to link-local, multicast, or unspecified IP addresses is blocked."
+        is_loopback_or_local = is_loopback_or_local or ip.is_loopback
+        is_private_ip = ip.is_private
+    except ValueError:
+        pass
+
+    # Require HTTPS for public internet hosts so API keys are never sent in plaintext
+    if scheme == "http" and not (is_loopback_or_local or is_private_ip):
+        return "Public endpoints must use https:// to protect API keys in transit."
+    return None
+
+
 def verify_endpoint_and_discover_models(
     provider: str,
     preset_id: str,
@@ -133,6 +171,10 @@ def verify_endpoint_and_discover_models(
     t0 = time.time()
     clean_key = (api_key or "").strip()
     norm_base = normalize_base_url(base_url)
+
+    url_error = validate_outbound_base_url(norm_base)
+    if url_error:
+        return {"ok": False, "error": url_error, "latencyMs": 0, "models": []}
 
     if not is_local and not clean_key:
         return {"ok": False, "error": "API key is required for cloud providers.", "latencyMs": 0, "models": []}
@@ -451,6 +493,10 @@ def probe_model_access(
     without touching transient rate-limited ones.
     """
     unique_ids = []
+    if protocol not in ("google", "anthropic") and provider not in ("google", "anthropic"):
+        url_error = validate_outbound_base_url(base_url)
+        if url_error:
+            return {"ok": False, "error": url_error, "results": [], "accessibleIds": [], "hideIds": []}
     for mid in model_ids:
         clean = str(mid or "").strip()
         if clean and clean not in unique_ids:
@@ -630,6 +676,11 @@ def stream_chat_completion(
     reasoning_chars = 0
 
     resolved_provider = provider or detect_provider_for_model(model, base_url)
+    if resolved_provider not in ("google", "anthropic") and base_url:
+        url_error = validate_outbound_base_url(base_url)
+        if url_error:
+            yield f"data: {json.dumps({'type': 'error', 'errorText': url_error})}\n\n"
+            return
     clean_model = model.removeprefix("custom:").removeprefix("custom/").removeprefix("models/")
     specs = get_model_specs(clean_model)
     context_window = int(specs.get("contextWindow") or 128000)

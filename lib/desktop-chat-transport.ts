@@ -1,6 +1,6 @@
 import type { ChatTransport, UIMessageChunk } from 'ai'
 import type { ChatMessage, ChatMessageUsage } from '@/lib/chat'
-import { apiUrl } from '@/lib/api-url'
+import { apiFetch } from '@/lib/api-url'
 
 interface PreparePayload {
   headers: Headers
@@ -26,7 +26,7 @@ export function createDesktopChatTransport(
       reqHeaders.set('Content-Type', 'application/json')
       reqHeaders.set('Accept', 'text/event-stream')
 
-      const res = await fetch(apiUrl('/api/chat'), {
+      const res = await apiFetch('/api/chat', {
         method: 'POST',
         headers: reqHeaders,
         body: JSON.stringify(prepared.body),

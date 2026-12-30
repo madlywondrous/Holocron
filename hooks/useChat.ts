@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useChat as useVercelChat } from '@ai-sdk/react'
 import { DefaultChatTransport } from 'ai'
 import { getMessageText, type ChatAttachment, type ChatMessage, type MessageBranchVersion } from '@/lib/chat'
@@ -25,7 +25,7 @@ import {
   useMemoryStore,
 } from '@/lib/memory-store'
 import { useChatStore, type ChatTabSettings } from '@/lib/store'
-import { apiUrl, IS_DESKTOP_EXPORT } from '@/lib/api-url'
+import { apiFetch, IS_DESKTOP_EXPORT } from '@/lib/api-url'
 import { createDesktopChatTransport } from '@/lib/desktop-chat-transport'
 
 // Track which endpoints have already been auto-verified during this browser session
@@ -112,6 +112,16 @@ export function useChat(sessionId: string, tabId: string) {
     userMessageId: string | null
     previousVersions: MessageBranchVersion[]
   } | null>(null)
+  const lastSentDraftRef = useRef<{ text: string; attachments: ChatAttachment[] } | null>(null)
+  const [restoredDraft, setRestoredDraft] = useState<{
+    id: number
+    text: string
+    attachments: ChatAttachment[]
+  } | null>(null)
+
+  const clearRestoredDraft = useCallback(() => {
+    setRestoredDraft(null)
+  }, [])
 
   const session = useMemo(
     () => sessions.find((currentSession) => currentSession.id === sessionId),
@@ -385,7 +395,7 @@ export function useChat(sessionId: string, tabId: string) {
     const titleApiKey = ep?.apiKey?.trim() || getKeyForProvider(titleProvider, keyStore)
     const titleBaseUrl = ep?.baseUrl?.trim() || preset?.baseUrl || ''
 
-    fetch(apiUrl('/api/title'), {
+    apiFetch('/api/title', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -446,6 +456,40 @@ export function useChat(sessionId: string, tabId: string) {
     }
   }, [error, tab?.model])
 
+  // Roll back failed prompts that produced no assistant text and restore them to the composer
+  useEffect(() => {
+    if (!error || status === 'submitted' || status === 'streaming') return
+    const draft = lastSentDraftRef.current
+    if (!draft) return
+
+    const last = messages[messages.length - 1]
+    const prev = messages[messages.length - 2]
+
+    let rollbackCount = 0
+    if (last?.role === 'assistant' && getMessageText(last).trim() === '' && prev?.role === 'user') {
+      rollbackCount = 2
+    } else if (last?.role === 'user') {
+      rollbackCount = 1
+    }
+
+    lastSentDraftRef.current = null
+    if (rollbackCount === 0) return
+
+    const remaining = messages.slice(0, messages.length - rollbackCount)
+    setMessages(remaining)
+    setRestoredDraft({
+      id: Date.now(),
+      text: draft.text,
+      attachments: draft.attachments,
+    })
+
+    if (remaining.length === 0 && autoTitlePlaceholderRef.current) {
+      renameTab(sessionId, tabId, 'New Tab')
+      autoTitlePlaceholderRef.current = null
+      autoTitleTriggeredRef.current = false
+    }
+  }, [error, status, messages, setMessages, renameTab, sessionId, tabId])
+
   // Sync with Python backend on mount
   useEffect(() => {
     useMemoryStore.getState().syncWithBackend().catch(() => {})
@@ -500,7 +544,7 @@ export function useChat(sessionId: string, tabId: string) {
       if (!needsProbe) continue
       autoVerifiedEndpointsSession.add(ep.id)
 
-      fetch(apiUrl('/api/models/verify'), {
+      apiFetch('/api/models/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -742,6 +786,11 @@ export function useChat(sessionId: string, tabId: string) {
           }))
         : undefined
 
+      lastSentDraftRef.current = {
+        text: trimmedContent,
+        attachments: hasAttachments ? [...attachments!] : [],
+      }
+
       await sendChatMessage({
         text: trimmedContent || (hasAttachments ? 'Analyze the attached file(s).' : ''),
         ...(files ? { files } : {}),
@@ -909,6 +958,8 @@ export function useChat(sessionId: string, tabId: string) {
     hasApiKey,
     isLoading,
     error: error?.message ?? null,
+    restoredDraft,
+    clearRestoredDraft,
     sendMessage,
     editMessage,
     regenerateResponse,

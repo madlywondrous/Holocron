@@ -10,7 +10,7 @@ import {
 } from '@/lib/models'
 import { useAPIKeyStore } from '@/lib/api-key-store'
 import { idbStorage } from '@/lib/idb-storage'
-import { apiUrl } from '@/lib/api-url'
+import { apiFetch } from '@/lib/api-url'
 
 export interface ChatTabSettings {
   systemPrompt?: string
@@ -275,7 +275,7 @@ export const useChatStore = create<ChatStore>()(
 
       syncWithBackend: async () => {
         try {
-          const res = await fetch(apiUrl('/api/chats'), { method: 'GET', cache: 'no-store' })
+          const res = await apiFetch('/api/chats', { method: 'GET', cache: 'no-store' })
           if (!res.ok) return
           const data = (await res.json()) as {
             ok?: boolean
@@ -312,7 +312,7 @@ export const useChatStore = create<ChatStore>()(
 
           if (localHasMessages) {
             lastSyncedSerialized = JSON.stringify(localSessions)
-            await fetch(apiUrl('/api/chats'), {
+            await apiFetch('/api/chats', {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ sessions: localSessions }),
@@ -628,7 +628,7 @@ if (typeof window !== 'undefined') {
     lastSyncedSerialized = serialized
     if (syncTimer) clearTimeout(syncTimer)
     syncTimer = setTimeout(() => {
-      void fetch(apiUrl('/api/chats'), {
+      void apiFetch('/api/chats', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessions: state.sessions }),

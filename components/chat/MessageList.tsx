@@ -460,7 +460,7 @@ const ConversationPairCard = React.memo(function ConversationPairCard({
                       key={`${att.filename ?? 'img'}-${idx}`}
                       href={att.url}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="block overflow-hidden rounded-xl border border-border/60 bg-muted/20"
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -45,7 +45,7 @@ import { useThemePreset } from '@/components/providers'
 import { THEME_PRESETS } from '@/lib/theme-presets'
 import { cn } from '@/lib/utils'
 import { useChatStore } from '@/lib/store'
-import { apiUrl } from '@/lib/api-url'
+import { apiFetch } from '@/lib/api-url'
 import {
   DEFAULT_SHORTCUTS,
   eventToShortcutBinding,
@@ -395,7 +395,7 @@ export function SettingsView() {
     baseUrl?: string
   }> => {
     const preset = getCloudPresetById(params.presetId) ?? detectPresetFromUrl(params.baseUrl)
-    const res = await fetch(apiUrl('/api/models/verify'), {
+    const res = await apiFetch('/api/models/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -425,7 +425,7 @@ export function SettingsView() {
     setProbeSummary((prev) => ({ ...prev, [ep.id]: `Testing ${candidates.length} models...` }))
     try {
       const preset = getCloudPresetById(ep.presetId) ?? detectPresetFromUrl(ep.baseUrl)
-      const res = await fetch(apiUrl('/api/models/probe'), {
+      const res = await apiFetch('/api/models/probe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1798,7 +1798,7 @@ export function SettingsView() {
                         try {
                           const text = await file.text()
                           const imported = parseImportedSessionsJson(text)
-                          const res = await fetch(apiUrl('/api/chats'), {
+                          const res = await apiFetch('/api/chats', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ sessions: imported, mode: 'merge' }),

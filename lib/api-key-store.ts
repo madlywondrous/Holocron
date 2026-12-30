@@ -2,6 +2,13 @@ import { create } from 'zustand'
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware'
 import { idbStorage } from '@/lib/idb-storage'
 import {
+  deleteSecretBundleFromKeychain,
+  isTauriDesktop,
+  loadSecretBundleFromKeychain,
+  saveSecretBundleToKeychain,
+  type StoredSecretBundle,
+} from '@/lib/keychain'
+import {
   getProviderForModel,
   isRetiredGeminiModel,
   upgradeDeprecatedModelId,
@@ -69,9 +76,93 @@ function scoreStoredState(rawJson: string | null): number {
   }
 }
 
+const LEGACY_SECRET_FIELDS = [
+  'googleKey',
+  'openrouterKey',
+  'openaiKey',
+  'anthropicKey',
+  'xaiKey',
+  'groqKey',
+  'customKey',
+] as const
+
+function extractAndScrubSecrets(rawJson: string): {
+  scrubbedJson: string
+  bundle: StoredSecretBundle
+  hadPlaintextSecrets: boolean
+} {
+  const bundle: StoredSecretBundle = { endpoints: {}, legacy: {} }
+  let hadPlaintextSecrets = false
+
+  try {
+    const parsed = JSON.parse(rawJson)
+    const state = parsed?.state
+    if (state && typeof state === 'object') {
+      if (Array.isArray(state.endpoints)) {
+        state.endpoints = state.endpoints.map((ep: Record<string, unknown>) => {
+          const id = typeof ep?.id === 'string' ? ep.id : ''
+          const key = typeof ep?.apiKey === 'string' ? ep.apiKey.trim() : ''
+          if (id && key) {
+            bundle.endpoints[id] = key
+            hadPlaintextSecrets = true
+          }
+          return { ...ep, apiKey: '' }
+        })
+      }
+      for (const field of LEGACY_SECRET_FIELDS) {
+        const val = typeof state[field] === 'string' ? state[field].trim() : ''
+        if (val) {
+          bundle.legacy[field] = val
+          hadPlaintextSecrets = true
+        }
+        if (field in state) {
+          state[field] = ''
+        }
+      }
+      return {
+        scrubbedJson: JSON.stringify(parsed),
+        bundle,
+        hadPlaintextSecrets,
+      }
+    }
+  } catch {
+    // Fall through cleanly if JSON is malformed
+  }
+
+  return { scrubbedJson: rawJson, bundle, hadPlaintextSecrets }
+}
+
+function mergeSecretsIntoJson(rawJson: string, bundle: StoredSecretBundle): string {
+  try {
+    const parsed = JSON.parse(rawJson)
+    const state = parsed?.state
+    if (state && typeof state === 'object') {
+      if (Array.isArray(state.endpoints)) {
+        state.endpoints = state.endpoints.map((ep: Record<string, unknown>) => {
+          const id = typeof ep?.id === 'string' ? ep.id : ''
+          const keychainKey = id ? bundle.endpoints[id] : undefined
+          return keychainKey ? { ...ep, apiKey: keychainKey } : ep
+        })
+      }
+      for (const field of LEGACY_SECRET_FIELDS) {
+        const keychainVal = bundle.legacy[field]
+        if (keychainVal) {
+          state[field] = keychainVal
+        }
+      }
+      return JSON.stringify(parsed)
+    }
+  } catch {
+    // Fall through cleanly
+  }
+  return rawJson
+}
+
 /**
  * Hybrid storage that reads from both localStorage and IndexedDB and picks whichever
  * has the richest saved keys/endpoints, keeping both in sync on writes.
+ * On macOS Tauri desktop, all API keys are transparently stored in macOS Keychain
+ * and scrubbed out of localStorage/IndexedDB.
  */
 const fastKeyStorage: StateStorage = {
   getItem: async (name: string): Promise<string | null> => {
@@ -92,18 +183,57 @@ const fastKeyStorage: StateStorage = {
     const localScore = scoreStoredState(localVal)
     const idbScore = scoreStoredState(idbVal)
 
-    const best = idbScore > localScore ? idbVal : (localVal ?? idbVal)
-    if (best) {
-      try {
-        window.localStorage.setItem(name, best)
-      } catch {
-        // ignore quota errors
+    let best = idbScore > localScore ? idbVal : (localVal ?? idbVal)
+    if (!best) return null
+
+    if (isTauriDesktop()) {
+      const keychainBundle = await loadSecretBundleFromKeychain()
+      const { scrubbedJson, bundle: plaintextBundle, hadPlaintextSecrets } =
+        extractAndScrubSecrets(best)
+
+      const mergedBundle: StoredSecretBundle = {
+        endpoints: { ...(keychainBundle?.endpoints ?? {}), ...plaintextBundle.endpoints },
+        legacy: { ...(keychainBundle?.legacy ?? {}), ...plaintextBundle.legacy },
       }
+
+      if (hadPlaintextSecrets) {
+        // One-time migration: move plaintext keys into macOS Keychain and scrub disk copies
+        const saved = await saveSecretBundleToKeychain(mergedBundle)
+        if (saved) {
+          try {
+            window.localStorage.setItem(name, scrubbedJson)
+          } catch {
+            // ignore quota errors
+          }
+          await idbStorage.setItem(name, scrubbedJson)
+        }
+      }
+
+      best = mergeSecretsIntoJson(scrubbedJson, mergedBundle)
+      return best
+    }
+
+    try {
+      window.localStorage.setItem(name, best)
+    } catch {
+      // ignore quota errors
     }
     return best
   },
   setItem: async (name: string, value: string): Promise<void> => {
     if (typeof window === 'undefined') return
+    if (isTauriDesktop()) {
+      const { scrubbedJson, bundle } = extractAndScrubSecrets(value)
+      const saved = await saveSecretBundleToKeychain(bundle)
+      const toPersist = saved ? scrubbedJson : value
+      try {
+        window.localStorage.setItem(name, toPersist)
+      } catch {
+        // ignore quota errors
+      }
+      await idbStorage.setItem(name, toPersist)
+      return
+    }
     try {
       window.localStorage.setItem(name, value)
     } catch {
@@ -113,6 +243,7 @@ const fastKeyStorage: StateStorage = {
   },
   removeItem: async (name: string): Promise<void> => {
     if (typeof window === 'undefined') return
+    await deleteSecretBundleFromKeychain()
     try {
       window.localStorage.removeItem(name)
     } catch {

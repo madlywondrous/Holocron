@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { idbStorage } from '@/lib/idb-storage'
-import { apiUrl } from '@/lib/api-url'
+import { apiFetch } from '@/lib/api-url'
 import { estimateTextTokens, getModelInfo, getModelSpecs } from '@/lib/models'
 import { getMessageText, type ChatMessage } from '@/lib/chat'
 
@@ -470,7 +470,7 @@ export const useMemoryStore = create<MemoryStore>()(
         }))
 
         // Non-blocking sync to Python backend if running
-        fetch(apiUrl('/api/memory'), {
+        apiFetch('/api/memory', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(item),
@@ -495,7 +495,7 @@ export const useMemoryStore = create<MemoryStore>()(
           }),
         }))
         if (updatedItem) {
-          fetch(apiUrl('/api/memory'), {
+          apiFetch('/api/memory', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(updatedItem),
@@ -507,12 +507,12 @@ export const useMemoryStore = create<MemoryStore>()(
         set((state) => ({
           memories: (Array.isArray(state.memories) ? state.memories : []).filter((m) => m.id !== id),
         }))
-        fetch(apiUrl(`/api/memory?id=${encodeURIComponent(id)}`), { method: 'DELETE' }).catch(() => {})
+        apiFetch(`/api/memory?id=${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {})
       },
 
       clearMemories: () => {
         set({ memories: [] })
-        fetch(apiUrl('/api/memory?clearAll=true'), { method: 'DELETE' }).catch(() => {})
+        apiFetch('/api/memory?clearAll=true', { method: 'DELETE' }).catch(() => {})
       },
 
       tidyMemories: async () => {
@@ -532,11 +532,15 @@ export const useMemoryStore = create<MemoryStore>()(
         set({ memories: kept })
 
         try {
-          const res = await fetch(apiUrl('/api/memory', 'tidy'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'tidy' }),
-          })
+          const res = await apiFetch(
+            '/api/memory',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'tidy' }),
+            },
+            'tidy',
+          )
           if (res.ok) {
             const data = await res.json()
             if (Array.isArray(data.memories)) {
@@ -585,7 +589,7 @@ export const useMemoryStore = create<MemoryStore>()(
           ],
         }))
 
-        fetch(apiUrl('/api/rag'), {
+        apiFetch('/api/rag', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -604,12 +608,12 @@ export const useMemoryStore = create<MemoryStore>()(
             (d) => d.id !== id,
           ),
         }))
-        fetch(apiUrl(`/api/rag?id=${encodeURIComponent(id)}`), { method: 'DELETE' }).catch(() => {})
+        apiFetch(`/api/rag?id=${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {})
       },
 
       clearRagDocuments: () => {
         set({ ragDocuments: [] })
-        fetch(apiUrl('/api/rag?clearAll=true'), { method: 'DELETE' }).catch(() => {})
+        apiFetch('/api/rag?clearAll=true', { method: 'DELETE' }).catch(() => {})
       },
 
       setMemoryEnabled: (enabled) => set({ memoryEnabled: enabled }),
@@ -620,7 +624,7 @@ export const useMemoryStore = create<MemoryStore>()(
 
       syncWithBackend: async () => {
         try {
-          const res = await fetch(apiUrl('/api/backend-status'), { cache: 'no-store' })
+          const res = await apiFetch('/api/backend-status', { cache: 'no-store' })
           if (!res.ok) {
             set({ backendOnline: false })
             return false
@@ -632,8 +636,8 @@ export const useMemoryStore = create<MemoryStore>()(
 
           // Pull memories & RAG documents from Python SQLite backend
           const [memRes, ragRes] = await Promise.all([
-            fetch(apiUrl('/api/memory'), { cache: 'no-store' }),
-            fetch(apiUrl('/api/rag'), { cache: 'no-store' }),
+            apiFetch('/api/memory', { cache: 'no-store' }),
+            apiFetch('/api/rag', { cache: 'no-store' }),
           ])
           if (memRes.ok) {
             const memData = await memRes.json()

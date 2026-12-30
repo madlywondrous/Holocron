@@ -10,6 +10,7 @@ always runs cleanly even in environments without third-party packages.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import os
 import sys
 from pathlib import Path
@@ -48,6 +49,18 @@ try:
         if o.strip()
     ]
     app = FastAPI(title="Holocron Python Backend", version="1.0.0")
+    _expected_token = os.environ.get("HOLOCRON_BACKEND_TOKEN", "").strip()
+
+    @app.middleware("http")
+    async def require_backend_token(request: Request, call_next):
+        if _expected_token and request.method != "OPTIONS":
+            path = request.url.path.rstrip("/") or "/"
+            if path not in ("/", "/health", "/v1/health"):
+                provided = (request.headers.get("X-Holocron-Token") or "").strip()
+                if not hmac.compare_digest(provided, _expected_token):
+                    return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        return await call_next(request)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_allowed_origins,

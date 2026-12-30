@@ -9,7 +9,7 @@ import { ProviderLogoStrip } from '@/components/ui/provider-logos'
 import { ProviderSelect } from '@/components/ui/provider-select'
 import { useChat } from '@/hooks/useChat'
 import { useChatStore } from '@/lib/store'
-import { apiUrl } from '@/lib/api-url'
+import { apiFetch } from '@/lib/api-url'
 import { matchesShortcut, useShortcutsStore } from '@/lib/shortcuts-store'
 import { useAPIKeyStore } from '@/lib/api-key-store'
 import { getModelInfo } from '@/lib/models'
@@ -56,6 +56,8 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
     hasApiKey,
     isLoading,
     error,
+    restoredDraft,
+    clearRestoredDraft,
     sendMessage,
     editMessage,
     regenerateResponse,
@@ -137,7 +139,7 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
     setQuickError(null)
 
     try {
-      const res = await fetch(apiUrl('/api/models/verify'), {
+      const res = await apiFetch('/api/models/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -183,7 +185,7 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
       // Automatically probe up to 15 top models in the background and hide any without access/quota
       const probeModelIds = data.models.slice(0, 15).map((m: { id: string }) => m.id)
       if (probeModelIds.length > 0) {
-        fetch(apiUrl('/api/models/probe'), {
+        apiFetch('/api/models/probe', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -337,15 +339,18 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
   return (
     <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden">
       {showErrorBanner && (
-        <div className="z-20 flex items-center justify-between gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2.5 text-xs sm:text-sm text-destructive sm:px-6">
-          <span className="break-words">{error}</span>
+        <div className="z-20 flex items-start justify-between gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2.5 text-xs text-destructive sm:px-5">
+          <div className="min-w-0 flex-1 max-h-24 overflow-y-auto scrollbar-thin whitespace-pre-wrap break-words leading-relaxed">
+            {error}
+          </div>
           <button
             type="button"
             onClick={() => setDismissedError(error)}
-            className="rounded p-1 text-destructive/80 hover:bg-destructive/15 hover:text-destructive shrink-0"
+            className="mt-0.5 rounded p-1 text-destructive/80 hover:bg-destructive/15 hover:text-destructive shrink-0"
             title="Dismiss error"
+            aria-label="Dismiss error"
           >
-            <X className="h-4 w-4" strokeWidth={1.7} />
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
         </div>
       )}
@@ -389,6 +394,8 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
                 availableModels={models}
                 isLoading={isLoading}
                 onStop={isLoading ? stop : undefined}
+                restoredDraft={restoredDraft}
+                onRestoredDraftConsumed={clearRestoredDraft}
                 floating
               />
             </div>
@@ -416,6 +423,8 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
                 modelId={tab.model}
                 availableModels={models}
                 isLoading={isLoading}
+                restoredDraft={restoredDraft}
+                onRestoredDraftConsumed={clearRestoredDraft}
                 centered
               />
             </div>

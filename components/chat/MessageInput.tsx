@@ -56,6 +56,8 @@ interface MessageInputProps {
   isLoading?: boolean
   centered?: boolean
   floating?: boolean
+  restoredDraft?: { id: number; text: string; attachments: ChatAttachment[] } | null
+  onRestoredDraftConsumed?: () => void
 }
 
 export const MessageInput = React.memo(function MessageInput({
@@ -70,9 +72,22 @@ export const MessageInput = React.memo(function MessageInput({
   isLoading = false,
   centered = false,
   floating = false,
+  restoredDraft = null,
+  onRestoredDraftConsumed,
 }: MessageInputProps) {
   const [inputValue, setInputValue] = useState('')
   const [attachments, setAttachments] = useState<ChatAttachment[]>([])
+
+  // Restore a failed prompt back into the composer so the user can retry or switch models
+  useEffect(() => {
+    if (!restoredDraft) return
+    setInputValue((prev) => (prev.trim() ? `${restoredDraft.text}\n${prev}` : restoredDraft.text))
+    if (restoredDraft.attachments.length > 0) {
+      setAttachments((prev) => [...restoredDraft.attachments, ...prev])
+    }
+    requestAnimationFrame(() => textareaRef.current?.focus())
+    onRestoredDraftConsumed?.()
+  }, [restoredDraft, onRestoredDraftConsumed])
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)

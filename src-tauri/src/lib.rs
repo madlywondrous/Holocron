@@ -10,6 +10,23 @@ use tauri::{AppHandle, Emitter, Manager};
 
 struct BackendProcess(Mutex<Option<Child>>);
 struct DictationProcess(Mutex<Option<Child>>);
+struct BackendToken(String);
+
+fn generate_session_token() -> String {
+    let mut buf = [0u8; 32];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        use std::io::Read;
+        if f.read_exact(&mut buf).is_ok() {
+            return buf.iter().map(|b| format!("{b:02x}")).collect();
+        }
+    }
+    // Fallback entropy if /dev/urandom is unavailable
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{nanos:x}{:x}", std::process::id())
+}
 
 fn is_backend_running(port: u16) -> bool {
     TcpStream::connect_timeout(
@@ -93,7 +110,7 @@ fn locate_dictation_binary(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
-fn spawn_backend_if_needed(app: &AppHandle) -> Option<Child> {
+fn spawn_backend_if_needed(app: &AppHandle, token: &str) -> Option<Child> {
     let port: u16 = std::env::var("HOLOCRON_BACKEND_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -110,6 +127,7 @@ fn spawn_backend_if_needed(app: &AppHandle) -> Option<Child> {
     cmd.arg(&entry)
         .current_dir(&workdir)
         .env("HOLOCRON_BACKEND_PORT", port.to_string())
+        .env("HOLOCRON_BACKEND_TOKEN", token)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
@@ -223,6 +241,134 @@ fn show_main_window(window: tauri::Window) {
     let _ = window.set_focus();
 }
 
+#[tauri::command]
+fn get_backend_token(state: tauri::State<'_, BackendToken>) -> String {
+    state.0.clone()
+}
+
+const KEYCHAIN_SERVICE: &str = "dev.holocron.desktop";
+
+fn validate_keychain_account(account: &str) -> Result<(), String> {
+    if account.is_empty() || account.len() > 128 {
+        return Err("Invalid keychain account identifier.".to_string());
+    }
+    if !account
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
+        return Err("Invalid characters in keychain account identifier.".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn keychain_set(account: String, secret: String) -> Result<(), String> {
+    validate_keychain_account(&account)?;
+    if secret.contains('\n') || secret.contains('\r') || secret.contains('\0') {
+        return Err("Secret contains invalid control characters.".to_string());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut child = Command::new("/usr/bin/security")
+            .arg("-i")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Failed to invoke macOS security tool: {e}"))?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            // Secret is base64-encoded by the frontend, so it contains only safe ASCII chars.
+            let line = format!(
+                "add-generic-password -U -s {KEYCHAIN_SERVICE} -a {account} -w {secret}\n"
+            );
+            stdin
+                .write_all(line.as_bytes())
+                .map_err(|e| format!("Failed to write to security stdin: {e}"))?;
+        }
+
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("Failed to wait for security tool: {e}"))?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("Keychain write failed: {}", err.trim()));
+        }
+        return Ok(());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (account, secret);
+        Err("Keychain storage is only available on macOS.".to_string())
+    }
+}
+
+#[tauri::command]
+fn keychain_get(account: String) -> Result<Option<String>, String> {
+    validate_keychain_account(&account)?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("/usr/bin/security")
+            .args([
+                "find-generic-password",
+                "-s",
+                KEYCHAIN_SERVICE,
+                "-a",
+                &account,
+                "-w",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|e| format!("Failed to invoke macOS security tool: {e}"))?;
+
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let val = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if val.is_empty() {
+            return Ok(None);
+        }
+        return Ok(Some(val));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = account;
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+fn keychain_delete(account: String) -> Result<(), String> {
+    validate_keychain_account(&account)?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("/usr/bin/security")
+            .args([
+                "delete-generic-password",
+                "-s",
+                KEYCHAIN_SERVICE,
+                "-a",
+                &account,
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        return Ok(());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = account;
+        Ok(())
+    }
+}
+
 fn cleanup_all_children(app: &AppHandle) {
     let backend = app.state::<BackendProcess>();
     stop_child(&backend.0);
@@ -328,23 +474,29 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let backend_token = generate_session_token();
     let app = tauri::Builder::default()
         .manage(BackendProcess(Mutex::new(None)))
         .manage(DictationProcess(Mutex::new(None)))
+        .manage(BackendToken(backend_token.clone()))
         .invoke_handler(tauri::generate_handler![
             start_dictation,
             stop_dictation,
-            show_main_window
+            show_main_window,
+            get_backend_token,
+            keychain_set,
+            keychain_get,
+            keychain_delete
         ])
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             let _ = app.emit("menu-action", id);
         })
-        .setup(|app| {
+        .setup(move |app| {
             if let Ok(menu) = build_app_menu(app.handle()) {
                 let _ = app.set_menu(menu);
             }
-            if let Some(child) = spawn_backend_if_needed(app.handle()) {
+            if let Some(child) = spawn_backend_if_needed(app.handle(), &backend_token) {
                 if let Ok(mut guard) = app.state::<BackendProcess>().0.lock() {
                     *guard = Some(child);
                 }

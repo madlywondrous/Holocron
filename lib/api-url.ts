@@ -43,3 +43,47 @@ export function apiUrl(path: string, action?: 'tidy'): string {
       return `${DESKTOP_BACKEND_BASE}${path}`
   }
 }
+
+let cachedBackendToken: string | null = null
+let pendingTokenPromise: Promise<string | null> | null = null
+
+async function getDesktopBackendToken(): Promise<string | null> {
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+    return null
+  }
+  if (cachedBackendToken) return cachedBackendToken
+  if (!pendingTokenPromise) {
+    pendingTokenPromise = import('@tauri-apps/api/core')
+      .then(({ invoke }) => invoke<string>('get_backend_token'))
+      .then((token) => {
+        cachedBackendToken = token || null
+        return cachedBackendToken
+      })
+      .catch(() => null)
+  }
+  return pendingTokenPromise
+}
+
+/**
+ * Fetch wrapper that automatically attaches the per-session `X-Holocron-Token`
+ * header when talking to the bundled Python backend in the Tauri desktop app.
+ */
+export async function apiFetch(
+  path: string,
+  init?: RequestInit,
+  action?: 'tidy',
+): Promise<Response> {
+  const url = apiUrl(path, action)
+  if (!IS_DESKTOP_EXPORT) {
+    return fetch(url, init)
+  }
+
+  const token = await getDesktopBackendToken()
+  if (!token) {
+    return fetch(url, init)
+  }
+
+  const headers = new Headers(init?.headers)
+  headers.set('X-Holocron-Token', token)
+  return fetch(url, { ...init, headers })
+}

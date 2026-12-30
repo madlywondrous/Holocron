@@ -10,6 +10,7 @@ while `backend/main.py` also exposes a FastAPI ASGI application if FastAPI/Uvico
 from __future__ import annotations
 
 import base64
+import hmac
 import json
 import os
 import re
@@ -318,10 +319,17 @@ class HolocronRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.send_header(
             "Access-Control-Allow-Headers",
-            "Content-Type, Authorization, X-Google-API-Key, X-OpenAI-API-Key, "
+            "Content-Type, Authorization, X-Holocron-Token, X-Google-API-Key, X-OpenAI-API-Key, "
             "X-Anthropic-API-Key, X-OpenRouter-API-Key, X-Groq-API-Key, X-xAI-API-Key, "
             "X-Custom-API-Key, X-Custom-Base-URL",
         )
+
+    def _is_authorized(self) -> bool:
+        expected = os.environ.get("HOLOCRON_BACKEND_TOKEN", "").strip()
+        if not expected:
+            return True
+        provided = (self.headers.get("X-Holocron-Token") or "").strip()
+        return hmac.compare_digest(provided, expected)
 
     def _send_json(self, data: Any, status: int = 200) -> None:
         payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -370,6 +378,10 @@ class HolocronRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if not self._is_authorized():
+                self._send_json({"ok": False, "error": "Unauthorized"}, status=401)
+                return
+
             if path == "/v1/memory":
                 self._send_json(
                     {
@@ -406,11 +418,14 @@ class HolocronRequestHandler(BaseHTTPRequestHandler):
 
             self._send_json({"ok": False, "error": f"Not found: {path}"}, status=404)
         except Exception as exc:
-            self._send_json({"ok": False, "error": str(exc)}, status=500)
+            self._send_json({"ok": False, "error": "Internal server error."}, status=500)
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
+        if not self._is_authorized():
+            self._send_json({"ok": False, "error": "Unauthorized"}, status=401)
+            return
         body = self._read_json_body()
 
         try:
@@ -576,11 +591,14 @@ class HolocronRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": f"Unknown endpoint: {path}"}, status=404)
         except Exception as exc:
             traceback.print_exc()
-            self._send_json({"ok": False, "error": str(exc)}, status=500)
+            self._send_json({"ok": False, "error": "Internal server error."}, status=500)
 
     def do_PUT(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
+        if not self._is_authorized():
+            self._send_json({"ok": False, "error": "Unauthorized"}, status=401)
+            return
         body = self._read_json_body()
 
         try:
@@ -596,11 +614,14 @@ class HolocronRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": f"Unknown endpoint: {path}"}, status=404)
         except Exception as exc:
             traceback.print_exc()
-            self._send_json({"ok": False, "error": str(exc)}, status=500)
+            self._send_json({"ok": False, "error": "Internal server error."}, status=500)
 
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
+        if not self._is_authorized():
+            self._send_json({"ok": False, "error": "Unauthorized"}, status=401)
+            return
         query = parse_qs(parsed.query)
         body = self._read_json_body()
 
@@ -633,7 +654,7 @@ class HolocronRequestHandler(BaseHTTPRequestHandler):
 
             self._send_json({"ok": False, "error": f"Unknown endpoint: {path}"}, status=404)
         except Exception as exc:
-            self._send_json({"ok": False, "error": str(exc)}, status=500)
+            self._send_json({"ok": False, "error": "Internal server error."}, status=500)
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:

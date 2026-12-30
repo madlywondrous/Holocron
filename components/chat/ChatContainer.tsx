@@ -1,8 +1,8 @@
 import React, { useRef, useState, useEffect } from 'react'
-import { Activity, ArrowRight, BarChart3, Clipboard, Code2, Eye, EyeOff, FileText, Lightbulb, Loader2, X } from 'lucide-react'
+import { ArrowRight, BarChart3, Clipboard, Code2, Eye, EyeOff, FileText, Lightbulb, Loader2, X } from 'lucide-react'
 import { MessageInput } from './MessageInput'
 import { MessageList } from './MessageList'
-import { useTimeline } from './MainLayout'
+import { ChatTimeline } from './ChatTimeline'
 import { AsciiDotField } from '@/components/ui/ascii-dot-field'
 import { HolocronLogo } from '@/components/ui/holocron-logo'
 import { ProviderLogoStrip } from '@/components/ui/provider-logos'
@@ -57,6 +57,7 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
     sendMessage,
     editMessage,
     regenerateResponse,
+    switchMessageVersion,
     deleteTurn,
     changeModel,
     updateTabSettings,
@@ -69,7 +70,6 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
   const setProvider = useAPIKeyStore((s) => s.setProvider)
 
   const scrollContainerRef = useRef<HTMLDivElement>(null)
-  const { showTimeline, toggleTimeline } = useTimeline()
   const [dismissedError, setDismissedError] = useState<string | null>(null)
 
   // Quick Key Onboarding state on the welcome screen (defaults to Auto-Detect)
@@ -84,6 +84,21 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
       setDismissedError(null)
     }
   }, [error])
+
+  // Escape stops active streaming when no modal/dialog overlay is open
+  useEffect(() => {
+    if (!isLoading) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (document.querySelector('[role="dialog"]') || document.querySelector('.spotlight-overlay')) {
+        return
+      }
+      e.preventDefault()
+      stop()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isLoading, stop])
 
   if (!tab) {
     return (
@@ -328,49 +343,33 @@ export function ChatContainer({ sessionId, tabId }: ChatContainerProps) {
         </div>
       )}
 
-      {/* Floating Prompt Timeline toggle inside chat window top-right corner */}
-      <button
-        type="button"
-        onClick={toggleTimeline}
-        aria-label="Toggle Prompt Timeline"
-        aria-pressed={showTimeline}
-        title="Prompt Timeline"
-        className={cn(
-          'absolute right-3.5 top-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground shadow-sm transition-colors hover:border-border/80 hover:text-foreground',
-          showTimeline && 'border-foreground/30 bg-secondary text-foreground',
-        )}
-      >
-        <Activity className="h-3.5 w-3.5" strokeWidth={1.7} />
-      </button>
-
       {hasMessages ? (
         <>
+          <ChatTimeline sessionId={sessionId} tabId={tabId} />
           <MessageList
             ref={scrollContainerRef}
             messages={messages}
             modelId={tab.model}
             availableModels={models}
             isLoading={isLoading}
+            responseMode={tab.settings?.responseMode ?? 'brief'}
+            onQuickReply={(text) => sendMessage(text)}
             onDeleteTurn={deleteTurn}
             onRegenerateResponse={regenerateResponse}
+            onSwitchMessageVersion={switchMessageVersion}
             onEditMessage={editMessage}
           />
 
           <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-30 pt-14 pb-5">
-            {/* Borderless multi-step progressive blur fade */}
+            {/* Single-layer progressive blur fade (fast & silky in macOS WKWebView) */}
             <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-              <div className="absolute inset-0 bg-gradient-to-t from-background via-background/80 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-background via-background/85 to-transparent" />
               <div
-                className="absolute inset-x-0 bottom-0 h-full backdrop-blur-[2px]"
-                style={{ maskImage: 'linear-gradient(to top, black 0%, black 55%, transparent 100%)', WebkitMaskImage: 'linear-gradient(to top, black 0%, black 55%, transparent 100%)' }}
-              />
-              <div
-                className="absolute inset-x-0 bottom-0 h-[78%] backdrop-blur-[6px]"
-                style={{ maskImage: 'linear-gradient(to top, black 0%, black 45%, transparent 100%)', WebkitMaskImage: 'linear-gradient(to top, black 0%, black 45%, transparent 100%)' }}
-              />
-              <div
-                className="absolute inset-x-0 bottom-0 h-[54%] backdrop-blur-[12px]"
-                style={{ maskImage: 'linear-gradient(to top, black 0%, black 40%, transparent 100%)', WebkitMaskImage: 'linear-gradient(to top, black 0%, black 40%, transparent 100%)' }}
+                className="absolute inset-x-0 bottom-0 h-[75%] backdrop-blur-[6px]"
+                style={{
+                  maskImage: 'linear-gradient(to top, black 0%, black 35%, transparent 100%)',
+                  WebkitMaskImage: 'linear-gradient(to top, black 0%, black 35%, transparent 100%)',
+                }}
               />
             </div>
 

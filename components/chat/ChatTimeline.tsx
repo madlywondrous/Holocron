@@ -1,7 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { MessageSquare, Paperclip } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { getMessageText, getMessageTimestamp } from '@/lib/chat'
 import { useChatStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
@@ -11,74 +10,170 @@ interface ChatTimelineProps {
   tabId: string
 }
 
+function formatShortTime(iso?: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+function formatTimeRange(firstIso?: string | null, lastIso?: string | null): string {
+  if (!firstIso) return ''
+  const first = new Date(firstIso)
+  if (Number.isNaN(first.getTime())) return ''
+  const day = first.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
+  const startTime = formatShortTime(firstIso)
+  const endTime = lastIso ? formatShortTime(lastIso) : ''
+  if (endTime && endTime !== startTime) {
+    return `${day}, ${startTime} – ${endTime}`
+  }
+  return `${day}, ${startTime}`
+}
+
 export function ChatTimeline({ sessionId, tabId }: ChatTimelineProps) {
   const sessions = useChatStore((s) => s.sessions)
+  const [hovered, setHovered] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(null)
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const session = useMemo(
-    () => sessions.find((candidateSession) => candidateSession.id === sessionId),
+    () => sessions.find((s) => s.id === sessionId),
     [sessionId, sessions],
   )
 
   const tab = useMemo(
-    () => session?.tabs.find((candidateTab) => candidateTab.id === tabId),
+    () => session?.tabs.find((t) => t.id === tabId),
     [session, tabId],
   )
 
   const prompts = useMemo(() => {
     if (!tab) return []
-
     return tab.messages
-      .filter((message) => message.role === 'user')
-      .map((message, index) => {
-        const attachmentCount = Array.isArray(message.parts)
-          ? message.parts.filter((p) => p.type === 'file').length
+      .filter((m) => m.role === 'user')
+      .map((m, idx) => {
+        const attachmentCount = Array.isArray(m.parts)
+          ? m.parts.filter((p) => p.type === 'file').length
           : 0
+        const text = getMessageText(m).trim()
         return {
-          id: message.id,
-          content: getMessageText(message),
-          createdAt: getMessageTimestamp(message),
-          attachmentCount,
-          fallbackLabel: attachmentCount > 0 ? 'Attachment' : `Prompt ${index + 1}`,
+          id: m.id,
+          content: text || (attachmentCount > 0 ? 'Attachment' : `Prompt ${idx + 1}`),
+          createdAt: getMessageTimestamp(m),
         }
       })
   }, [tab])
 
-  const scrollToMessage = (messageId: string) => {
-    setActiveId(messageId)
-    const element = document.getElementById(`message-${messageId}`)
-    if (!element) return
+  // Track which prompt is currently visible using a scroll listener on the chat container
+  // (guarantees the last prompt is always highlighted when scrolled to the bottom)
+  useEffect(() => {
+    if (prompts.length === 0) return
 
-    element.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    element.classList.add('highlight-message')
-    setTimeout(() => element.classList.remove('highlight-message'), 2000)
+    const firstEl = document.getElementById(`message-${prompts[0].id}`)
+    const scrollParent = firstEl?.closest('.overflow-y-auto') as HTMLElement | null
+
+    const updateActive = () => {
+      if (!scrollParent) {
+        setActiveId(prompts[prompts.length - 1].id)
+        return
+      }
+
+      const { scrollTop, clientHeight, scrollHeight } = scrollParent
+      if (scrollTop + clientHeight >= scrollHeight - 80) {
+        setActiveId(prompts[prompts.length - 1].id)
+        return
+      }
+
+      const parentRect = scrollParent.getBoundingClientRect()
+      const anchorY = parentRect.top + clientHeight * 0.35
+
+      let currentId = prompts[0].id
+      for (const p of prompts) {
+        const el = document.getElementById(`message-${p.id}`)
+        if (!el) continue
+        if (el.getBoundingClientRect().top <= anchorY) {
+          currentId = p.id
+        } else {
+          break
+        }
+      }
+      setActiveId(currentId)
+    }
+
+    updateActive()
+    if (!scrollParent) return
+
+    scrollParent.addEventListener('scroll', updateActive, { passive: true })
+    window.addEventListener('resize', updateActive, { passive: true })
+    return () => {
+      scrollParent.removeEventListener('scroll', updateActive)
+      window.removeEventListener('resize', updateActive)
+    }
+  }, [prompts])
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+    }
+  }, [])
+
+  const openPopover = () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+    setHovered(true)
   }
 
-  return (
-    <div className="flex h-full min-h-0 flex-col border-l border-border/40 bg-card/25">
-      {/* Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border/35 px-4">
-        <span className="text-xs font-medium text-foreground/85">Timeline</span>
-        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-          {prompts.length}
-        </span>
-      </div>
+  const scheduleClose = () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+    closeTimerRef.current = setTimeout(() => setHovered(false), 120)
+  }
 
-      {/* Scrollable prompt outline */}
-      <div className="scrollbar-thin flex-1 min-h-0 overflow-y-auto px-2.5 py-2.5">
-        {prompts.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-            <MessageSquare
-              className="mb-2.5 h-6 w-6 text-muted-foreground/35"
-              strokeWidth={1.5}
-            />
-            <p className="text-xs font-medium text-muted-foreground">No prompts yet</p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground/65">
-              Your conversation outline will appear here.
+  const scrollToMessage = (messageId: string) => {
+    setActiveId(messageId)
+    setHovered(false)
+    const el = document.getElementById(`message-${messageId}`)
+    if (!el) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el.classList.add('highlight-message')
+    setTimeout(() => el.classList.remove('highlight-message'), 1500)
+  }
+
+  if (prompts.length === 0) {
+    return null
+  }
+
+  // Cap visible rail ticks cleanly for very long chats
+  const maxTicks = 24
+  const railPrompts =
+    prompts.length > maxTicks ? prompts.slice(prompts.length - maxTicks) : prompts
+
+  const rangeText = formatTimeRange(
+    prompts[0]?.createdAt,
+    prompts[prompts.length - 1]?.createdAt,
+  )
+
+  return (
+    <div
+      className="pointer-events-auto absolute right-2.5 top-1/2 z-20 -translate-y-1/2 hidden sm:flex items-center"
+      onMouseEnter={openPopover}
+      onMouseLeave={scheduleClose}
+    >
+      {/* Hover preview popover */}
+      {hovered && (
+        <div
+          className="mr-2.5 w-[312px] max-w-[calc(100vw-4rem)] overflow-hidden rounded-2xl border border-border/70 bg-popover/95 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150"
+          role="navigation"
+          aria-label="Prompt timeline"
+        >
+          <div className="px-3.5 pt-3 pb-2 border-b border-border/40">
+            <p className="truncate text-sm font-semibold text-foreground">
+              {tab?.name || 'Conversation'}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {rangeText ? `${rangeText} · ` : ''}
+              {prompts.length} {prompts.length === 1 ? 'turn' : 'turns'}
             </p>
           </div>
-        ) : (
-          <nav aria-label="Prompt timeline" className="space-y-1">
+
+          <div className="scrollbar-thin max-h-[280px] overflow-y-auto p-1.5 space-y-0.5">
             {prompts.map((prompt) => {
               const isActive = activeId === prompt.id
               return (
@@ -87,55 +182,48 @@ export function ChatTimeline({ sessionId, tabId }: ChatTimelineProps) {
                   type="button"
                   onClick={() => scrollToMessage(prompt.id)}
                   className={cn(
-                    'group relative flex w-full items-stretch gap-2.5 rounded-lg px-2 py-2 text-left transition-colors',
+                    'flex w-full items-baseline gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors',
                     isActive
-                      ? 'bg-muted/65 text-foreground'
-                      : 'text-foreground/75 hover:bg-muted/45 hover:text-foreground',
+                      ? 'bg-secondary/80 text-foreground font-medium'
+                      : 'text-foreground/80 hover:bg-muted/55 hover:text-foreground',
                   )}
                 >
-                  {/* Crisp left indicator bar */}
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'w-[2px] shrink-0 rounded-full transition-colors',
-                      isActive
-                        ? 'bg-foreground'
-                        : 'bg-border group-hover:bg-muted-foreground/70',
-                    )}
-                  />
-
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="line-clamp-2 text-xs leading-snug">
-                      {prompt.content || prompt.fallbackLabel}
-                    </p>
-
-                    {(prompt.createdAt || prompt.attachmentCount > 0) && (
-                      <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-muted-foreground/65">
-                        {prompt.createdAt && (
-                          <span>
-                            {new Date(prompt.createdAt).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                        )}
-                        {prompt.createdAt && prompt.attachmentCount > 0 && (
-                          <span className="text-muted-foreground/30">·</span>
-                        )}
-                        {prompt.attachmentCount > 0 && (
-                          <span className="inline-flex items-center gap-0.5">
-                            <Paperclip className="h-2.5 w-2.5" strokeWidth={1.6} />
-                            {prompt.attachmentCount}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                  <span className="w-[54px] shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground/75">
+                    {formatShortTime(prompt.createdAt)}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{prompt.content}</span>
                 </button>
               )
             })}
-          </nav>
-        )}
+          </div>
+        </div>
+      )}
+
+      {/* Slim vertical dot/pill minimap rail */}
+      <div
+        className="flex flex-col items-center justify-center gap-1.5 py-2 px-1"
+        aria-hidden="true"
+      >
+        {railPrompts.map((prompt, idx) => {
+          const isActive = activeId === prompt.id
+          const isLatest = idx === railPrompts.length - 1
+          return (
+            <button
+              key={prompt.id}
+              type="button"
+              tabIndex={-1}
+              onClick={() => scrollToMessage(prompt.id)}
+              className={cn(
+                'w-1.5 rounded-full transition-all duration-150',
+                isActive
+                  ? 'h-4 bg-foreground/90'
+                  : isLatest
+                    ? 'h-1.5 bg-foreground/45 hover:bg-foreground/80'
+                    : 'h-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/70',
+              )}
+            />
+          )
+        })}
       </div>
     </div>
   )

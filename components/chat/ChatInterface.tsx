@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo } from 'react'
 import { ChatContainer } from '@/components/chat/ChatContainer'
+import { HolocronLogo } from '@/components/ui/holocron-logo'
 import { useChatStore } from '@/lib/store'
 import { useAPIKeyStore } from '@/lib/api-key-store'
 
@@ -46,8 +47,15 @@ export function ChatInterface() {
 
   if (!hydrated) {
     return (
-      <div className="flex flex-1 items-center justify-center">
-        <p className="text-sm text-muted-foreground">Loading Holocron...</p>
+      <div className="flex flex-1 flex-col items-center justify-center gap-4 bg-background">
+        <HolocronLogo className="holocron-loader-logo h-10 w-10 text-foreground" />
+        <div
+          aria-hidden="true"
+          className="h-[2px] w-14 overflow-hidden rounded-full bg-border/60"
+        >
+          <div className="holocron-loader-bar h-full w-1/2 rounded-full bg-foreground/75" />
+        </div>
+        <span className="sr-only">Loading Holocron</span>
       </div>
     )
   }

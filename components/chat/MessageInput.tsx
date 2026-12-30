@@ -7,6 +7,7 @@ import {
   FileText,
   Folder,
   Image as ImageIcon,
+  Mic,
   Paperclip,
   Plus,
   RotateCcw,
@@ -79,6 +80,13 @@ export const MessageInput = React.memo(function MessageInput({
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [pickerFilter, setPickerFilter] = useState<string>('all')
+  const [isRecording, setIsRecording] = useState(false)
+  const [voiceError, setVoiceError] = useState<string | null>(null)
+
+  const dictationBaseTextRef = useRef('')
+  const cancelRecordingRef = useRef(false)
+  const tauriUnlistenRef = useRef<(() => void) | null>(null)
+  const webRecognitionRef = useRef<{ stop: () => void; abort: () => void } | null>(null)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -103,6 +111,201 @@ export const MessageInput = React.memo(function MessageInput({
   const ragEnabled = useMemoryStore((s) => s.ragEnabled)
   const rawRagDocs = useMemoryStore((s) => s.ragDocuments)
   const ragDocCount = Array.isArray(rawRagDocs) ? rawRagDocs.length : 0
+
+  const stopDictationCleanup = () => {
+    if (tauriUnlistenRef.current) {
+      tauriUnlistenRef.current()
+      tauriUnlistenRef.current = null
+    }
+    webRecognitionRef.current = null
+    setIsRecording(false)
+  }
+
+  useEffect(() => {
+    return () => {
+      cancelRecordingRef.current = true
+      if (webRecognitionRef.current) {
+        try {
+          webRecognitionRef.current.abort()
+        } catch {
+          // Ignore
+        }
+      }
+      if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+        void import('@tauri-apps/api/core')
+          .then(({ invoke }) => invoke('stop_dictation'))
+          .catch(() => {})
+      }
+      stopDictationCleanup()
+    }
+  }, [])
+
+  const applyTranscript = (transcript: string) => {
+    if (cancelRecordingRef.current) return
+    const clean = transcript.trim()
+    const base = dictationBaseTextRef.current
+    setInputValue(base ? (clean ? `${base} ${clean}` : base) : clean)
+  }
+
+  const startRecording = async () => {
+    setVoiceError(null)
+    cancelRecordingRef.current = false
+    dictationBaseTextRef.current = inputValue.trim()
+
+    const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+
+    // 1. macOS Desktop (Tauri): Apple's built-in SFSpeechRecognizer (free, real-time, offline-capable)
+    if (isTauri) {
+      try {
+        const [{ invoke }, { listen }] = await Promise.all([
+          import('@tauri-apps/api/core'),
+          import('@tauri-apps/api/event'),
+        ])
+
+        const unlisten = await listen<{ type?: string; text?: string; error?: string }>(
+          'dictation-event',
+          (event) => {
+            const payload = event.payload
+            if (!payload) return
+            if (payload.type === 'partial' && typeof payload.text === 'string') {
+              applyTranscript(payload.text)
+            } else if (payload.type === 'final') {
+              if (typeof payload.text === 'string' && payload.text.trim()) {
+                applyTranscript(payload.text)
+              }
+              stopDictationCleanup()
+              requestAnimationFrame(() => textareaRef.current?.focus())
+            } else if (payload.type === 'error') {
+              setVoiceError(payload.error || 'Dictation error.')
+              stopDictationCleanup()
+            } else if (payload.type === 'ended') {
+              stopDictationCleanup()
+              requestAnimationFrame(() => textareaRef.current?.focus())
+            }
+          },
+        )
+        tauriUnlistenRef.current = unlisten
+
+        await invoke('start_dictation')
+        setIsRecording(true)
+        requestAnimationFrame(() => textareaRef.current?.focus())
+      } catch (err) {
+        stopDictationCleanup()
+        setVoiceError(
+          err instanceof Error ? err.message : 'Could not start macOS dictation.',
+        )
+      }
+      return
+    }
+
+    // 2. Web browser: built-in SpeechRecognition / webkitSpeechRecognition (free, real-time)
+    const SpeechRec =
+      typeof window !== 'undefined'
+        ? (
+            window as unknown as {
+              SpeechRecognition?: new () => {
+                continuous: boolean
+                interimResults: boolean
+                lang: string
+                onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null
+                onerror: ((ev: { error?: string }) => void) | null
+                onend: (() => void) | null
+                start: () => void
+                stop: () => void
+                abort: () => void
+              }
+              webkitSpeechRecognition?: new () => {
+                continuous: boolean
+                interimResults: boolean
+                lang: string
+                onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null
+                onerror: ((ev: { error?: string }) => void) | null
+                onend: (() => void) | null
+                start: () => void
+                stop: () => void
+                abort: () => void
+              }
+            }
+          ).SpeechRecognition ||
+          (window as unknown as { webkitSpeechRecognition?: new () => {
+            continuous: boolean
+            interimResults: boolean
+            lang: string
+            onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null
+            onerror: ((ev: { error?: string }) => void) | null
+            onend: (() => void) | null
+            start: () => void
+            stop: () => void
+            abort: () => void
+          } }).webkitSpeechRecognition
+        : undefined
+
+    if (!SpeechRec) {
+      setVoiceError('Live dictation is not supported in this browser. Try Chrome or Safari.')
+      return
+    }
+
+    try {
+      const recognition = new SpeechRec()
+      recognition.continuous = true
+      recognition.interimResults = true
+      recognition.lang = navigator.language || 'en-US'
+      webRecognitionRef.current = recognition
+
+      recognition.onresult = (event) => {
+        let combined = ''
+        for (let i = 0; i < event.results.length; i++) {
+          combined += event.results[i][0]?.transcript || ''
+        }
+        applyTranscript(combined)
+      }
+
+      recognition.onerror = (event) => {
+        if (event.error && event.error !== 'no-speech' && event.error !== 'aborted') {
+          setVoiceError(`Speech error: ${event.error}`)
+        }
+      }
+
+      recognition.onend = () => {
+        stopDictationCleanup()
+        requestAnimationFrame(() => textareaRef.current?.focus())
+      }
+
+      recognition.start()
+      setIsRecording(true)
+      requestAnimationFrame(() => textareaRef.current?.focus())
+    } catch {
+      stopDictationCleanup()
+      setVoiceError('Could not start browser speech recognition.')
+    }
+  }
+
+  const finishRecording = (cancel: boolean) => {
+    cancelRecordingRef.current = cancel
+    if (cancel) {
+      setInputValue(dictationBaseTextRef.current)
+    }
+
+    const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+    if (isTauri) {
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('stop_dictation'))
+        .catch(() => {})
+      if (cancel) stopDictationCleanup()
+      return
+    }
+
+    if (webRecognitionRef.current) {
+      try {
+        if (cancel) webRecognitionRef.current.abort()
+        else webRecognitionRef.current.stop()
+      } catch {
+        stopDictationCleanup()
+      }
+    } else {
+      stopDictationCleanup()
+    }
+  }
 
   const addFiles = (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList)
@@ -384,8 +587,22 @@ export const MessageInput = React.memo(function MessageInput({
           </div>
         )}
 
+        {voiceError && (
+          <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+            <span className="truncate">{voiceError}</span>
+            <button
+              type="button"
+              onClick={() => setVoiceError(null)}
+              className="shrink-0 opacity-75 hover:opacity-100"
+              aria-label="Dismiss voice error"
+            >
+              <X className="h-3 w-3" strokeWidth={1.8} />
+            </button>
+          </div>
+        )}
+
         <div className="flex items-center gap-2.5 p-3">
-          <div className="min-w-0 flex-1">
+          <div className="flex-1 min-w-0">
             <textarea
               ref={textareaRef}
               value={inputValue}
@@ -403,46 +620,80 @@ export const MessageInput = React.memo(function MessageInput({
                   submit()
                 }
               }}
-              placeholder={placeholder}
+              placeholder={isRecording ? 'Listening...' : placeholder}
               aria-label="Message input"
               disabled={isLoading}
-              className="min-h-[20px] max-h-[150px] w-full resize-none border-none bg-transparent text-base sm:text-sm leading-5 text-foreground outline-none transition-all duration-200 placeholder:text-muted-foreground focus:ring-0 disabled:opacity-50"
+              className={cn(
+                'min-h-[20px] max-h-[150px] w-full resize-none border-none bg-transparent text-base sm:text-sm leading-5 outline-none transition-colors duration-200 placeholder:text-muted-foreground focus:ring-0 disabled:opacity-50',
+                isRecording ? 'text-muted-foreground' : 'text-foreground',
+              )}
               rows={1}
               style={{ height: 'auto' }}
             />
           </div>
 
-          {isLoading && onStop ? (
-            <span className="holocron-stop-wrap">
+          <div className="flex items-center gap-1 shrink-0">
+            {isRecording ? (
               <button
                 type="button"
-                onClick={onStop}
-                className="relative z-10 flex h-[29px] w-[29px] items-center justify-center rounded-[11.5px] bg-card text-foreground transition-colors hover:bg-secondary active:scale-95"
-                title="Stop generating (Esc)"
-                aria-label="Stop generating"
+                onClick={() => finishRecording(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-destructive text-destructive-foreground shadow-sm transition-all hover:opacity-90 active:scale-95"
+                title="Stop dictation"
+                aria-label="Stop dictation"
               >
-                <Square className="h-3 w-3 fill-current" />
+                <span className="flex items-center gap-[2px]" aria-hidden="true">
+                  <span className="holocron-wave-bar" />
+                  <span className="holocron-wave-bar" />
+                  <span className="holocron-wave-bar" />
+                  <span className="holocron-wave-bar" />
+                  <span className="holocron-wave-bar" />
+                </span>
               </button>
-            </span>
-          ) : (
-            <button
-              type="submit"
-              disabled={isLoading || (!inputValue.trim() && attachments.length === 0)}
-              className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-xl font-medium',
-                (inputValue.trim() || attachments.length > 0) && !isLoading
-                  ? 'holocron-send-ready'
-                  : 'cursor-not-allowed bg-muted/70 text-muted-foreground transition-colors',
-              )}
-              title={isLoading ? 'Sending...' : 'Send message'}
-            >
-              {isLoading ? (
-                <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-              ) : (
-                <ArrowUp className="holocron-send-arrow h-4 w-4" strokeWidth={2} />
-              )}
-            </button>
-          )}
+            ) : (
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={startRecording}
+                className="flex h-8 w-8 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-40"
+                title="Live dictation"
+                aria-label="Start live dictation"
+              >
+                <Mic className="h-4 w-4" strokeWidth={1.7} />
+              </button>
+            )}
+
+            {isLoading && onStop ? (
+              <span className="holocron-stop-wrap">
+                <button
+                  type="button"
+                  onClick={onStop}
+                  className="relative z-10 flex h-[29px] w-[29px] items-center justify-center rounded-[11.5px] bg-card text-foreground transition-colors hover:bg-secondary active:scale-95"
+                  title="Stop generating (Esc)"
+                  aria-label="Stop generating"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                </button>
+              </span>
+            ) : (
+              <button
+                type="submit"
+                disabled={isLoading || (!inputValue.trim() && attachments.length === 0)}
+                className={cn(
+                  'flex h-8 w-8 items-center justify-center rounded-xl font-medium',
+                  (inputValue.trim() || attachments.length > 0) && !isLoading
+                    ? 'holocron-send-ready'
+                    : 'cursor-not-allowed bg-muted/70 text-muted-foreground transition-colors',
+                )}
+                title={isLoading ? 'Sending...' : 'Send message'}
+              >
+                {isLoading ? (
+                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                ) : (
+                  <ArrowUp className="holocron-send-arrow h-4 w-4" strokeWidth={2} />
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Bottom Composer Bar */}
@@ -860,43 +1111,8 @@ export const MessageInput = React.memo(function MessageInput({
                 </div>
               </div>
 
-              {/* Right controls: Response Pace · Per-chat parameters */}
+              {/* Right controls: Per-chat parameters */}
               <div className="flex items-center gap-1 shrink-0">
-                {/* Response Pace segmented toggle: Brief · Guided · Deep */}
-                <div
-                  role="group"
-                  aria-label="Response pace"
-                  className="inline-flex h-[26px] items-center rounded-lg bg-muted/45 p-0.5"
-                >
-                  {(
-                    [
-                      { id: 'brief', label: 'Brief', title: 'Direct, high-signal answer' },
-                      { id: 'guided', label: 'Guided', title: 'One step at a time with prompts' },
-                      { id: 'deep', label: 'Deep', title: 'Full comprehensive breakdown' },
-                    ] as const
-                  ).map((mode) => {
-                    const active = (tabSettings?.responseMode ?? 'brief') === mode.id
-                    return (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        disabled={isLoading || !onUpdateSettings}
-                        onClick={() => onUpdateSettings?.({ responseMode: mode.id })}
-                        title={mode.title}
-                        aria-pressed={active}
-                        className={cn(
-                          'h-[22px] rounded-md px-2 text-[11px] font-medium leading-none transition-all disabled:opacity-45',
-                          active
-                            ? 'bg-background text-foreground shadow-sm'
-                            : 'text-foreground/65 hover:text-foreground',
-                        )}
-                      >
-                        {mode.label}
-                      </button>
-                    )
-                  })}
-                </div>
-
                 {/* Per-chat parameters */}
                 {onUpdateSettings && (
                   <div ref={controlsRef} className="relative">
